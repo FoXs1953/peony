@@ -14,7 +14,11 @@
 <body>
 <!-- Проверочная страница: букет на разных стадиях сборки (цветы прилетают, букет встаёт в вазу). Открывать через локальный сервер. -->
 <div class="row" id="row"></div>
-<script src="../flower.js"></script>
+<script>
+  // какую версию показать: tools/stages.html?pixel или tools/stages.html?quality
+  var pixel = location.search === '?pixel';
+  document.write('<script src="../' + (pixel ? 'pixel' : 'quality') + '/flower.js"><\/script>');
+</script>
 <script>
   var stages = [0, 0.25, 0.5, 0.78, 0.88, 1], row = document.getElementById('row'), items = [];
   stages.forEach(function (g) {
@@ -22,7 +26,7 @@
     t.textContent = 'сборка ' + g; f.appendChild(c); f.appendChild(t); row.appendChild(f); items.push([c, g]);
   });
   function frame(ms) {
-    items.forEach(function (it) { FlowerArt.render(it[0], 'bouquet', ms / 1000, { asm: it[1], grow: it[1] < 1 ? 0.7 : 1, yaw: 0.3, pitch: 0.46, cols: 160, rows: 240, cell: 4 }); });
+    items.forEach(function (it) { FlowerArt.render(it[0], 'bouquet', ms / 1000, { asm: it[1], grow: it[1] < 1 ? 0.7 : 1, yaw: 0.3, pitch: 0.46, cols: 160, rows: 240, cell: 4, w: 520, h: 780, lod: pixel ? 0 : 2 }); });
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);

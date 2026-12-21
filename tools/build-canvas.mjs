@@ -1,7 +1,7 @@
 import fs from 'node:fs';
-// Собирает артборд «Пион — 3D-модель» для холста Claude Design из flower.js.
+// Собирает артборд «Пион — 3D-модель» для холста Claude Design из pixel/flower.js.
 // Запуск: node tools/build-canvas.mjs <папка, куда положить Main.dc.html и canvas.json>
-const src = fs.readFileSync(new URL('../flower.js', import.meta.url), 'utf8');
+const src = fs.readFileSync(new URL('../pixel/flower.js', import.meta.url), 'utf8');
 const lib = src.slice(src.indexOf('(function () {') + 14, src.lastIndexOf('})();'));
 if (!process.argv[2]) { console.error('Укажи папку для результата'); process.exit(1); }
 const ROOT = process.argv[2].replace(/\/?$/, '/');

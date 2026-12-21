@@ -1,34 +1,5 @@
-<!DOCTYPE html>
-<html lang="ru">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Букет пионов</title>
-<meta name="claude:search" content="Страница с объёмным букетом пионов в светлой рельефной вазе из мелкой мозаики на ровном тёмном фоне, без текста. При прокрутке вверх пионы по одному прилетают сверху и складываются в букет, потом букет опускается в вазу, в конце пионы раскрываются и падают лепестки. Готовый букет можно осмотреть со всех сторон: крутить пальцем или мышью и приближать. Похоже на код-арт и алмазную вышивку.">
-<style>
-:root {
-  /* На экране только букет: ровный тёмный фон, холст по центру, длинная прокрутка управляет сборкой. */
-  --bg: #0B0C10;
-  color-scheme: dark;
-}
-html, body { margin: 0; background: var(--bg); }
-html { cursor: grab; }
-html.drag { cursor: grabbing; }
-body { overflow-x: hidden; }
-#stage { position: fixed; top: 0; left: 50%; height: 100%; width: auto; max-width: 100vw; transform: translateX(-50%); touch-action: pan-y; }
-/* Прозрачная зона поверх готового букета: на ней палец крутит модель во все стороны, вокруг неё — листает страницу. */
-#orbit { position: fixed; touch-action: none; -webkit-user-select: none; user-select: none; }
-#track { height: 850vh; }
-</style>
-</head>
-<body>
-<canvas id="stage" role="img" aria-label="Объёмный букет пионов в вазе из мозаики, который собирается при прокрутке; его можно вращать и приближать"></canvas>
-<div id="orbit" hidden></div>
-<div id="track"></div>
-
-<script src="flower.js"></script>
-<script>
-(function () {
+// Общая часть обеих страниц: прокрутка собирает букет, готовый букет можно крутить и приближать.
+function bouquet(how) {
   var cv = document.getElementById('stage');
   var reduce = window.matchMedia('(prefers-reduced-motion: reduce)');
 
@@ -94,22 +65,10 @@ body { overflow-x: hidden; }
     view.toZoom = 1 + (view.toZoom - 1) * k; view.toPx *= k; view.toPy *= k;
   }
 
-  // ---- сетка мозаики на весь экран ----
-  // Видеокарта: бусина занимает целое число точек экрана, холст ровно по окну. Без неё рисует процессор: сетка грубее, q — качество.
-  // Если кадры идут медленно, сначала облегчается модель (lod), потом укрупняются бусины.
-  var gpu = FlowerArt.gpu(), q = window.innerWidth < 600 ? 180 : 220, coarse = 0, grid = null, slow = 0, lod = 0;
-  function fit() {
-    var W = window.innerWidth, H = window.innerHeight;
-    if (gpu) {
-      var dpr = clamp(window.devicePixelRatio || 1, 1, 3), cell = Math.max(3, Math.round((W < 600 ? 2 : 2.4) * dpr)) + coarse;
-      grid = { cols: Math.ceil(W * dpr / cell), rows: Math.ceil(H * dpr / cell), cell: cell };
-      cv.style.cssText = 'left:0;transform:none;max-width:none;width:' + grid.cols * cell / dpr + 'px;height:' + grid.rows * cell / dpr + 'px'; return;
-    }
-    var asp = clamp(W / H, 0.4, 1.8);
-    if (grid && grid.q === q && Math.abs(grid.asp - asp) / asp < 0.04) return;
-    var cols = asp <= 0.8 ? q : Math.round(q / 0.8 * asp);
-    grid = { q: q, cols: cols, rows: Math.round(cols / asp), cell: 4, asp: asp };
-  }
+  // ---- размер холста: его выбирает страница (бусины или гладкая картинка), здесь только применяем ----
+  // how.fit(W, H) → { css, opts }; how.slower() — облегчить картинку, если кадры идут медленно
+  var size = null, slow = 0;
+  function fit() { size = how.fit(window.innerWidth, window.innerHeight); if (size.css) cv.style.cssText = size.css; }
   fit(); window.addEventListener('resize', fit);
 
   var cur = progress(), last = 0;
@@ -128,7 +87,7 @@ body { overflow-x: hidden; }
     var t0 = performance.now();
     // 86% прокрутки: цветы по одному прилетают сверху в букет, потом букет встаёт в вазу; в конце пионы раскрываются
     FlowerArt.render(cv, 'bouquet', t, {
-      cols: grid.cols, rows: grid.rows, cell: grid.cell, still: still, lod: lod,
+      cols: size.opts.cols, rows: size.opts.rows, cell: size.opts.cell, w: size.opts.w, h: size.opts.h, lod: size.opts.lod, still: still,
       asm: Math.min(1, cur / 0.86), grow: 0.72 + 0.28 * clamp((cur - 0.84) / 0.16, 0, 1),
       yaw: 0.3 - (1 - cur) * 1.5 + v.yaw, pitch: clamp(basePitch + v.pitch, PMIN, PMAX), zoom: v.zoom, panX: v.px, panY: v.py
     });
@@ -139,12 +98,9 @@ body { overflow-x: hidden; }
       r = cv.getBoundingClientRect(); var y0 = Math.max(0.08, b[1]), y1 = Math.min(0.86, b[3]), x0 = Math.max(0, b[0]), x1 = Math.min(1, b[2]);
       orbit.style.cssText = 'left:' + Math.round(r.left + x0 * r.width) + 'px;top:' + Math.round(r.top + y0 * r.height) + 'px;width:' + Math.round((x1 - x0) * r.width) + 'px;height:' + Math.round((y1 - y0) * r.height) + 'px';
     }
-    var busy = gpu ? sec > 0.045 && sec < 0.1 : performance.now() - t0 > 36;
+    var busy = how.gpu ? sec > how.limit && sec < 0.1 : performance.now() - t0 > 36;
     slow = busy ? slow + 1 : Math.max(0, slow - 1);
-    if (slow > 45) { slow = 0; if (!lod) lod = 1; else if (gpu) { if (coarse < 2) { coarse++; fit(); } } else if (q > 130) { q -= 30; grid = null; fit(); } }
+    if (slow > 45) { slow = 0; how.slower(); fit(); }
   }
   requestAnimationFrame(frame);
-})();
-</script>
-</body>
-</html>
+}

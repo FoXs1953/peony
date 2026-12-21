@@ -1,0 +1,3 @@
+{
+  "redirects": [{ "source": "/", "destination": "/quality", "permanent": false }]
+}
