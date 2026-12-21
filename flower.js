@@ -400,13 +400,14 @@ function render(canvas, kind, t, o) {
     var span = Math.max(1, jb - jt), wob = o.still ? 0 : 0.1;
     for (j = 0; j < rows; j++) for (i = 0; i < cols; i++) {
       var s4 = (j * cols + i) * 4; if (!d[s4 + 3]) continue;
-      var n1 = st.noise[j * cols + i] * 0.5 + 0.5, th = 0.6 * (jb - j) / span + 0.16 * n1, ee = smooth(th, th + 0.24, asm), kq = (1 - ee) * (1 - ee), tx = i, ty = j;
+      var n1 = st.noise[j * cols + i] * 0.5 + 0.5, th = 0.6 * (jb - j) / span + 0.16 * n1, ee = smooth(th, th + 0.24, asm), kq = (1 - ee) * (1 - ee), tx = i, ty = j, al = 255;
       if (kq > 0.0005) {
         var an = st.noise2[j * cols + i] * Math.PI + kq * 2.4 + wob * Math.sin(t * 0.5 + n1 * 40), rr = (0.16 + 1.2 * n1 * n1) * Math.max(cols, rows * 0.7) * kq;
         tx = Math.round(i + Math.cos(an) * rr); ty = Math.round(j + Math.sin(an) * rr * 1.3 - kq * rows * 0.12);
         if (tx < 0 || tx >= cols || ty < 0 || ty >= rows) continue;
+        var ed = Math.min(tx, cols - 1 - tx) / (cols * 0.1); if (ed < 1) al = 255 * ed * ed; // у боковых краёв россыпь тает
       }
-      var t4 = (ty * cols + tx) * 4; d2[t4] = d[s4]; d2[t4 + 1] = d[s4 + 1]; d2[t4 + 2] = d[s4 + 2]; d2[t4 + 3] = 255;
+      var t4 = (ty * cols + tx) * 4; d2[t4] = d[s4]; d2[t4 + 1] = d[s4 + 1]; d2[t4 + 2] = d[s4 + 2]; d2[t4 + 3] = al;
     }
     im = st.im2;
   }
