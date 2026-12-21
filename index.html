@@ -3,11 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Пион распускается</title>
-<meta name="claude:search" content="Страница с объёмным пионом из мелкой мозаики на ровном тёмном фоне, без текста. При прокрутке вверх цветок растёт: поднимается стебель, раскрываются листья, бутон распускается до золотой середины, падают лепестки. Цветок можно повернуть пальцем или мышью. Похоже на код-арт и алмазную вышивку.">
+<title>Букет пионов</title>
+<meta name="claude:search" content="Страница с объёмным букетом пионов из мелкой мозаики на ровном тёмном фоне, без текста. При прокрутке вверх россыпь цветных бусин слетается и собирается в букет: сначала стебли и лента, потом листья и цветы, в конце пионы раскрываются и падают лепестки. Букет можно повернуть пальцем или мышью. Похоже на код-арт и алмазную вышивку.">
 <style>
 :root {
-  /* На экране только цветок: ровный тёмный фон, холст по центру, длинная прокрутка управляет ростом. */
+  /* На экране только букет: ровный тёмный фон, холст по центру, длинная прокрутка управляет сборкой. */
   --bg: #0B0C10;
   color-scheme: dark;
 }
@@ -18,7 +18,7 @@ body { overflow-x: hidden; }
 </style>
 </head>
 <body>
-<canvas id="stage" role="img" aria-label="Объёмный пион из мозаики, который распускается при прокрутке"></canvas>
+<canvas id="stage" role="img" aria-label="Объёмный букет пионов из мозаики, который собирается при прокрутке"></canvas>
 <div id="track"></div>
 
 <script src="flower.js"></script>
@@ -37,12 +37,13 @@ body { overflow-x: hidden; }
   window.addEventListener('pointerup', function () { drag = null; });
   window.addEventListener('pointercancel', function () { drag = null; });
 
-  // ---- сетка мозаики под экран, с автоподстройкой под слабые устройства ----
-  var cols = window.innerWidth < 600 ? 180 : 220, grid = null, slow = 0;
+  // ---- сетка мозаики на весь экран; q — качество, само снижается на слабых устройствах ----
+  var q = window.innerWidth < 600 ? 180 : 220, grid = null, slow = 0;
   function fit() {
-    var asp = Math.min(window.innerWidth / window.innerHeight, 0.8);
-    if (grid && grid.cols === cols && Math.abs(grid.asp - asp) / asp < 0.04) return;
-    grid = { cols: cols, rows: Math.round(cols / asp), cell: 4, asp: asp };
+    var asp = Math.max(0.4, Math.min(window.innerWidth / window.innerHeight, 1.8));
+    if (grid && grid.q === q && Math.abs(grid.asp - asp) / asp < 0.04) return;
+    var cols = asp <= 0.8 ? q : Math.round(q / 0.8 * asp);
+    grid = { q: q, cols: cols, rows: Math.round(cols / asp), cell: 4, asp: asp };
   }
   fit(); window.addEventListener('resize', fit);
 
@@ -54,15 +55,17 @@ body { overflow-x: hidden; }
     cur = still ? s : cur + (s - cur) * 0.14;
     if (!drag && !still) yawOff *= 0.985;
     var t0 = performance.now();
-    FlowerArt.render(cv, 'peony', t, {
+    // 80% прокрутки букет собирается из бусин, в последней трети раскрываются цветы
+    var asm = 0.05 + 0.95 * Math.min(1, cur / 0.8), settle = Math.max(0, (asm - 0.85) / 0.15);
+    FlowerArt.render(cv, 'bouquet', t, {
       cols: grid.cols, rows: grid.rows, cell: grid.cell, still: still,
-      grow: 0.25 + 0.75 * cur,
-      yaw: 0.2 - (1 - cur) * 1.9 + yawOff + (still ? 0 : Math.sin(t * 0.25) * 0.16),
-      pitch: 0.42 + 0.14 * cur
+      asm: asm, grow: 0.7 + 0.3 * Math.max(0, Math.min(1, (cur - 0.7) / 0.3)),
+      yaw: 0.3 - (1 - cur) * 1.5 + yawOff + (still ? 0 : Math.sin(t * 0.25) * 0.16 * settle),
+      pitch: 0.3 + 0.16 * cur
     });
     var dt = performance.now() - t0;
     slow = dt > 30 ? slow + 1 : Math.max(0, slow - 1);
-    if (slow > 40 && cols > 130) { cols -= 30; slow = 0; grid = null; fit(); }
+    if (slow > 40 && q > 130) { q -= 30; slow = 0; grid = null; fit(); }
   }
   requestAnimationFrame(frame);
 })();

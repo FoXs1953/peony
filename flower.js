@@ -1,5 +1,6 @@
 // Движок цветка: 3D-модель, свой растеризатор и вид «алмазная мозаика». Без библиотек.
-// Использование: FlowerArt.render(canvas, 'peony', секунды, { grow: 0..1, yaw, pitch, cols, rows, cell, still })
+// Использование: FlowerArt.render(canvas, 'bouquet' | 'peony', секунды, { asm: 0..1, grow: 0..1, yaw, pitch, cols, rows, cell, still })
+// asm — насколько картинка собрана из бусин (0 — россыпь, 1 — готово), grow — насколько раскрыты цветы.
 window.FlowerArt = (function () {
 // Тело функции: 3D-модели цветов (лепестки = изогнутые поверхности), свой растеризатор и мозаика. Возвращает FA.
 var TAU = Math.PI * 2, DEG = Math.PI / 180;
@@ -101,41 +102,51 @@ function leaf3(m, g, phi, L, W, th0, curl, X) {
   addPetal(m, leafO(g, phi - 0.6, L * 0.8, W, th0 + 6, curl, X)); addPetal(m, leafO(g, phi + 0.6, L * 0.8, W, th0 + 6, curl, X)); addPetal(m, leafO(g, phi, L, W * 1.05, th0, curl, X));
 }
 
+var PINK = { c0: [168, 26, 92], c1: [244, 92, 154], c2: [255, 168, 206], rim: [255, 218, 234] };
+// кольцо лепестков: [сколько, длина, ширина, наклон°, изгиб°, лодочка, обхват оси, отступ от оси, высота]
+var RINGS = [[8, 1.1, 1.1, 88, -20, 0.22, 0.45, 0.1, -0.05], [9, 1.02, 1.0, 76, -24, 0.28, 0.45, 0.09, 0], [11, 0.94, 0.8, 64, -28, 0.3, 0.4, 0.09, 0.02], [13, 0.84, 0.6, 55, -28, 0.35, 0.3, 0.1, 0.04],
+  [14, 0.66, 0.46, 49, -26, 0.4, 0.2, 0.14, 0.05], [14, 0.52, 0.38, 45, -22, 0.45, 0.15, 0.18, 0.05], [12, 0.38, 0.3, 47, -18, 0.5, 0.15, 0.22, 0.06]];
+// Головка пиона: лепестки кольцами, тычинки, пестики, чашелистики. X ставит её на место, o.s — масштаб толщин,
+// o.den — доля лепестков, o.nu/o.nv — подробность сетки. Возвращает точки для капель росы.
+function peonyHead(m, g, rnd, pose, X, o) {
+  var P = o.P, s = o.s || 1, den = o.den || 1, dew = o.dew == null ? 0.2 : o.dew, drops = [], k, i;
+  for (k = 0; k < RINGS.length; k++) {
+    var R = RINGS[k], off = rnd() * TAU, f = k / 6, n = Math.max(5, Math.round(R[0] * den));
+    m.win = [0.42 + 0.045 * k, 0.74 + 0.037 * k];
+    for (i = 0; i < n; i++) {
+      var tint = rnd(), po = {
+        phi: off + i / n * TAU + (rnd() - 0.5) * 0.3, L: R[1] * (0.9 + rnd() * (0.14 + f * 0.16)), W: R[2] * (0.92 + rnd() * 0.2), th0: (R[3] + (rnd() - 0.5) * (8 + k * 4)) * DEG, curl: (R[4] + (rnd() - 0.5) * (10 + k * 5)) * DEG,
+        cup: R[5], wrap: R[6], r0: R[7], y0: R[8], shape: 'round', notch: 0.1 + f * 0.1, ruf: 0.03 + f * 0.035, rufK: 6 + rnd() * 4, rufPh: rnd() * 6,
+        c0: P.c0, c1: lerp3(P.c1, P.c2, 0.4 * (1 - f) + tint * 0.2), c2: lerp3(P.c2, P.rim, 0.3 * (1 - f) + tint * 0.2), midAt: 0.45, rimC: P.rim, rimAmt: 0.45, ao0: 0.55, X: X, nu: o.nu || 14, nv: o.nv || 12, streak: 0.13, veinAmt: 0.03
+      };
+      if (k < 5 && rnd() < dew) drops.push(petalPos(po, 0.5 + rnd() * 0.36, (rnd() - 0.5) * 1.1));
+      if (!pose) { po.L *= 0.52 - 0.035 * k; po.W *= 0.6; po.th0 = (70 - 3 * k) * DEG; po.curl = -2 * po.th0; po.wrap = 1; po.cup = 0.1; po.r0 = 0.03; po.y0 = 0; po.ruf = 0; po.notch = 0; }
+      addPetal(m, po);
+    }
+  }
+  m.win = [0.74, 0.97];
+  var ns = o.stamens || 110, sr = s * (o.stR || 1);
+  for (i = 0; i < ns; i++) {
+    var a = rnd() * TAU, d = 0.02 + Math.sqrt(rnd()) * 0.27, tip = X([Math.cos(a) * d * 1.15, 0.48 + rnd() * 0.12 - d * 0.5, Math.sin(a) * d * 1.15]), bs = X([Math.cos(a) * d * 0.5, 0.05, Math.sin(a) * d * 0.5]);
+    if (!pose) tip = [bs[0] + (tip[0] - bs[0]) * 0.15, bs[1] + (tip[1] - bs[1]) * 0.15, bs[2] + (tip[2] - bs[2]) * 0.15];
+    addTube(m, line(bs, tip), function (u) { return (u > 0.7 ? 0.034 : 0.011) * sr * (pose ? 1 : 0.3); }, function (u) { var c = u > 0.7 ? lerp3([236, 164, 28], [255, 236, 150], (u - 0.7) / 0.3) : [214, 196, 112]; c[3] = 0.7 + 0.4 * u; return c; }, 5, 4);
+  }
+  for (i = 0; i < 5; i++) addTube(m, line(X([Math.cos(i * 1.257) * 0.05, 0.05, Math.sin(i * 1.257) * 0.05]), X([Math.cos(i * 1.257) * 0.09, pose ? 0.4 : 0.15, Math.sin(i * 1.257) * 0.09])), function (u) { return 0.05 * s * Math.sin(Math.PI * (0.15 + 0.8 * u)) * (pose ? 1 : 0.4); }, function (u) { var c = lerp3([150, 190, 96], [226, 120, 150], u * u); c[3] = 1; return c; }, 5, 5);
+  m.win = [0.38, 0.72];
+  for (i = 0; i < 5; i++) { var sp0 = leafO(g, i * TAU / 5 + 0.4, 0.56, 0.3, pose ? 100 : 62, pose ? 25 : -110, X); sp0.r0 = 0.05; sp0.y0 = -0.07; sp0.wrap = pose ? 0 : 1; if (o.nu) { sp0.nu = 10; sp0.nv = 6; } addPetal(m, sp0); }
+  return drops;
+}
+
 function build(kind, pose) {
-  var m = newMesh(), rnd = mulberry(kind === 'peony' ? 11 : kind === 'rose' ? 5 : 3), i, k, g = GR[kind];
+  var m = newMesh(), rnd = mulberry(kind === 'peony' ? 11 : kind === 'rose' ? 5 : kind === 'bouquet' ? 7 : 3), i, k, g = GR[kind] || GR.peony;
   var tau = kind === 'peony' ? 0.42 : kind === 'rose' ? 0.24 : 0.6, ct = Math.cos(tau), sn = Math.sin(tau);
   var head = function (p) { return [p[0], p[1] * ct - p[2] * sn, p[1] * sn + p[2] * ct]; };
   var path = quad([0, -7.5, 0], [0, -1.0 * ct, -1.0 * sn], [0, 0, 0]);
   var stemCol = function (u, v) { var c = lerp3(g.s0, g.s1, 0.5 + 0.5 * Math.cos(v * Math.PI)); c[3] = 1; return c; };
-  addTube(m, path, kind === 'rose' ? 0.05 : 0.055, stemCol, 30, 6);
+  if (kind !== 'bouquet') addTube(m, path, kind === 'rose' ? 0.05 : 0.055, stemCol, 30, 6);
 
   if (kind === 'peony') {
-    var P = { c0: [168, 26, 92], c1: [244, 92, 154], c2: [255, 168, 206], rim: [255, 218, 234] };
-    var rings = [[8, 1.1, 1.1, 88, -20, 0.22, 0.45, 0.1, -0.05], [9, 1.02, 1.0, 76, -24, 0.28, 0.45, 0.09, 0], [11, 0.94, 0.8, 64, -28, 0.3, 0.4, 0.09, 0.02], [13, 0.84, 0.6, 55, -28, 0.35, 0.3, 0.1, 0.04],
-      [14, 0.66, 0.46, 49, -26, 0.4, 0.2, 0.14, 0.05], [14, 0.52, 0.38, 45, -22, 0.45, 0.15, 0.18, 0.05], [12, 0.38, 0.3, 47, -18, 0.5, 0.15, 0.22, 0.06]], drops = [];
-    for (k = 0; k < rings.length; k++) {
-      var R = rings[k], off = rnd() * TAU, f = k / 6;
-      m.win = [0.42 + 0.045 * k, 0.74 + 0.037 * k];
-      for (i = 0; i < R[0]; i++) {
-        var tint = rnd(), po = {
-          phi: off + i / R[0] * TAU + (rnd() - 0.5) * 0.3, L: R[1] * (0.9 + rnd() * (0.14 + f * 0.16)), W: R[2] * (0.92 + rnd() * 0.2), th0: (R[3] + (rnd() - 0.5) * (8 + k * 4)) * DEG, curl: (R[4] + (rnd() - 0.5) * (10 + k * 5)) * DEG,
-          cup: R[5], wrap: R[6], r0: R[7], y0: R[8], shape: 'round', notch: 0.1 + f * 0.1, ruf: 0.03 + f * 0.035, rufK: 6 + rnd() * 4, rufPh: rnd() * 6,
-          c0: P.c0, c1: lerp3(P.c1, P.c2, 0.4 * (1 - f) + tint * 0.2), c2: lerp3(P.c2, P.rim, 0.3 * (1 - f) + tint * 0.2), midAt: 0.45, rimC: P.rim, rimAmt: 0.45, ao0: 0.55, X: head, nu: 14, nv: 12, streak: 0.13, veinAmt: 0.03
-        };
-        if (k < 5 && rnd() < 0.2) drops.push(petalPos(po, 0.5 + rnd() * 0.36, (rnd() - 0.5) * 1.1));
-        if (!pose) { po.L *= 0.52 - 0.035 * k; po.W *= 0.6; po.th0 = (70 - 3 * k) * DEG; po.curl = -2 * po.th0; po.wrap = 1; po.cup = 0.1; po.r0 = 0.03; po.y0 = 0; po.ruf = 0; po.notch = 0; }
-        addPetal(m, po);
-      }
-    }
-    m.win = [0.74, 0.97];
-    for (i = 0; i < 110; i++) {
-      var a = rnd() * TAU, d = 0.02 + Math.sqrt(rnd()) * 0.27, tip = head([Math.cos(a) * d * 1.15, 0.48 + rnd() * 0.12 - d * 0.5, Math.sin(a) * d * 1.15]), bs = head([Math.cos(a) * d * 0.5, 0.05, Math.sin(a) * d * 0.5]);
-      if (!pose) tip = [bs[0] + (tip[0] - bs[0]) * 0.15, bs[1] + (tip[1] - bs[1]) * 0.15, bs[2] + (tip[2] - bs[2]) * 0.15];
-      addTube(m, line(bs, tip), function (u) { return (u > 0.7 ? 0.034 : 0.011) * (pose ? 1 : 0.3); }, function (u) { var c = u > 0.7 ? lerp3([236, 164, 28], [255, 236, 150], (u - 0.7) / 0.3) : [214, 196, 112]; c[3] = 0.7 + 0.4 * u; return c; }, 5, 4);
-    }
-    for (i = 0; i < 5; i++) addTube(m, line(head([Math.cos(i * 1.257) * 0.05, 0.05, Math.sin(i * 1.257) * 0.05]), head([Math.cos(i * 1.257) * 0.09, pose ? 0.4 : 0.15, Math.sin(i * 1.257) * 0.09])), function (u) { return 0.05 * Math.sin(Math.PI * (0.15 + 0.8 * u)) * (pose ? 1 : 0.4); }, function (u) { var c = lerp3([150, 190, 96], [226, 120, 150], u * u); c[3] = 1; return c; }, 5, 5);
-    m.win = [0.38, 0.72];
-    for (i = 0; i < 5; i++) { var sp0 = leafO(g, i * TAU / 5 + 0.4, 0.56, 0.3, pose ? 100 : 62, pose ? 25 : -110, head); sp0.r0 = 0.05; sp0.y0 = -0.07; sp0.wrap = pose ? 0 : 1; addPetal(m, sp0); }
+    var P = PINK, drops = peonyHead(m, g, rnd, pose, head, { P: P });
     var lf = [[5.6, 1.4, 0.52, 54, 36, 0.38], [2.6, 1.4, 0.52, 56, 36, 0.5], [3.5, 1.3, 0.5, 55, 36, 0.625], [0.4, 1.35, 0.5, 52, 38, 0.7], [1.9, 1.2, 0.46, 58, 34, 0.78], [5.1, 1.05, 0.42, 66, 34, 0.83]];
     for (i = 0; i < lf.length; i++) { drops.push(petalPos(leafO(g, lf[i][0], lf[i][1], lf[i][2] * 1.05, lf[i][3], lf[i][4], shift(path(lf[i][5]))), 0.4 + rnd() * 0.3, (rnd() - 0.5) * 0.9)); }
     m.win = [0.9, 1];
@@ -152,6 +163,58 @@ function build(kind, pose) {
       c0: P.c0, c1: P.c1, c2: P.c2, midAt: 0.5, rimC: P.rim, rimAmt: 0.4, ao0: 0.7, X: shift(bp), nu: 8, nv: 6
     });
     for (i = 0; i < 5; i++) addPetal(m, leafO(g, i * TAU / 5 + 0.3, 0.3, 0.2, 55, -75, shift(bp)));
+  } else if (kind === 'bouquet') {
+    // Букет: семь пионов куполом, три бутона, воротник из листьев; стебли сходятся в перевязке с лентой.
+    var PALS = [PINK, { c0: [232, 104, 142], c1: [255, 178, 202], c2: [255, 216, 226], rim: [255, 240, 244] },
+      { c0: [112, 10, 66], c1: [204, 44, 122], c2: [238, 112, 170], rim: [255, 184, 216] }, { c0: [222, 54, 74], c1: [255, 122, 120], c2: [255, 180, 168], rim: [255, 224, 212] }];
+    var K = [0, -2.35, 0], O = [0, -1.0, 0], bdrops = [];
+    // ставит деталь в точку H, осью вдоль dr, с масштабом s
+    var place = function (H, dr, s) {
+      var xl = Math.sqrt(dr[0] * dr[0] + dr[1] * dr[1]), xa = xl < 1e-3 ? [1, 0, 0] : [dr[1] / xl, -dr[0] / xl, 0];
+      var za = [xa[1] * dr[2] - xa[2] * dr[1], xa[2] * dr[0] - xa[0] * dr[2], xa[0] * dr[1] - xa[1] * dr[0]];
+      return function (p) { return [H[0] + s * (p[0] * xa[0] + p[1] * dr[0] + p[2] * za[0]), H[1] + s * (p[0] * xa[1] + p[1] * dr[1] + p[2] * za[1]), H[2] + s * (p[0] * xa[2] + p[1] * dr[2] + p[2] * za[2])]; };
+    };
+    // стебель от среза внизу через перевязку K к точке H
+    var stemTo = function (az, sb, H, rad, n) {
+      var A = [-0.75 * sb * Math.cos(az) + (rnd() - 0.5) * 0.12, -3.75 - rnd() * 0.35, -0.75 * sb * Math.sin(az) + (rnd() - 0.5) * 0.12];
+      var Ki = [K[0] + 0.09 * Math.cos(az + 2.2), K[1], K[2] + 0.09 * Math.sin(az + 2.2)];
+      addTube(m, quad(A, [2 * Ki[0] - 0.5 * (A[0] + H[0]), 2 * Ki[1] - 0.5 * (A[1] + H[1]), 2 * Ki[2] - 0.5 * (A[2] + H[2])], H), rad, stemCol, n, 5);
+    };
+    // цветок: [азимут, наклон от вертикали°, размер, палитра]
+    var fls = [[0.6, 7, 0.68, 0], [0.26, 43, 0.63, 1], [1.31, 41, 0.6, 2], [2.36, 44, 0.64, 0], [3.4, 42, 0.61, 3], [4.45, 43, 0.63, 1], [5.5, 41, 0.61, 2]];
+    for (k = 0; k < fls.length; k++) {
+      var F = fls[k], sb = Math.sin(F[1] * DEG), dr = [sb * Math.cos(F[0]), Math.cos(F[1] * DEG), sb * Math.sin(F[0])], H = [O[0] + 1.8 * dr[0], O[1] + 1.8 * dr[1], O[2] + 1.8 * dr[2]];
+      m.win = [0, 0.001]; stemTo(F[0], sb, H, 0.042, 16);
+      bdrops = bdrops.concat(peonyHead(m, g, rnd, pose, place(H, dr, F[2]), { P: PALS[F[3]], s: F[2], den: 0.76, nu: 8, nv: 6, stamens: 34, stR: 1.7, dew: 0.05 }));
+    }
+    m.win = [0, 0.001];
+    for (k = 0; k < 3; k++) {
+      var az = 0.79 + k * 2.094, db = [Math.sin(58 * DEG) * Math.cos(az), Math.cos(58 * DEG), Math.sin(58 * DEG) * Math.sin(az)], Hb = [O[0] + 2.0 * db[0], O[1] + 2.0 * db[1], O[2] + 2.0 * db[2]], Xb = place(Hb, db, 0.85), Pb = PALS[k === 1 ? 2 : 0];
+      stemTo(az, 0.85, Hb, 0.03, 14);
+      for (i = 0; i < 7; i++) addPetal(m, {
+        phi: i * 2.4, L: 0.36 + (i % 2) * 0.04, W: 0.42, th0: 42 * DEG, curl: -112 * DEG, cup: 0.2, wrap: 1, r0: 0.03, y0: 0, shape: 'round',
+        c0: Pb.c0, c1: Pb.c1, c2: Pb.c2, midAt: 0.5, rimC: Pb.rim, rimAmt: 0.4, ao0: 0.7, X: Xb, nu: 8, nv: 6
+      });
+      for (i = 0; i < 5; i++) { var sq = leafO(g, i * TAU / 5 + 0.3, 0.3, 0.2, 55, -75, Xb); sq.nu = 8; sq.nv = 5; addPetal(m, sq); }
+    }
+    for (k = 0; k < 8; k++) {
+      var la = k * 0.785 + 0.14 + (rnd() - 0.5) * 0.2, Xl = shift([0.26 * Math.cos(la), -0.9, 0.26 * Math.sin(la)]), LL = 1.75 + rnd() * 0.3, lt = 60 + rnd() * 10;
+      [[-0.6, 0.8, 1, 6], [0.6, 0.8, 1, 6], [0, 1, 1.05, 0]].forEach(function (q) { var lo = leafO(g, la + q[0], LL * q[1], 0.6 * q[2], lt + q[3], 30, Xl); lo.nu = 14; lo.nv = 8; addPetal(m, lo); });
+      if (k % 2) bdrops.push(petalPos(leafO(g, la, LL, 0.63, lt, 30, Xl), 0.5 + rnd() * 0.3, (rnd() - 0.5) * 0.8));
+    }
+    // листья-заполнители между цветами, смотрят вверх
+    for (k = 0; k < 6; k++) { var fa = 0.78 + k * 1.047, fo = leafO(g, fa, 1.45 + rnd() * 0.2, 0.52, 30 + rnd() * 6, 26, shift([0.2 * Math.cos(fa), -0.95, 0.2 * Math.sin(fa)])); fo.nu = 14; fo.nv = 8; addPetal(m, fo); }
+    var RB = [[214, 150, 170], [244, 200, 214], [255, 232, 238]];
+    addGrid(m, 26, 5, function (u, v) { var an = TAU * u, gg = Math.PI * v, rr = 0.2 + 0.03 * Math.cos(gg); return [K[0] + rr * Math.cos(an), K[1] + 0.11 * Math.sin(gg), K[2] + rr * Math.sin(an)]; },
+      function (u, v) { var c = lerp3(RB[0], RB[2], 0.5 + 0.5 * Math.sin(v * Math.PI)); c[3] = 1; return c; });
+    var Bk = [K[0], K[1], K[2] + 0.22], Xr = shift(Bk);
+    [[0.25, 0.5, 0.34, 72, -70, 'round'], [Math.PI - 0.25, 0.5, 0.34, 72, -70, 'round'], [0.9, 0.95, 0.2, 148, 16, 'point'], [Math.PI - 0.9, 0.85, 0.2, 152, 14, 'point']].forEach(function (q) {
+      addPetal(m, { phi: q[0], L: q[1], W: q[2], th0: q[3] * DEG, curl: q[4] * DEG, cup: 0.5, wrap: 0, r0: 0.03, y0: 0, shape: q[5], c0: RB[0], c1: RB[1], c2: RB[2], midAt: 0.5, ao0: 0.85, veinAmt: 0, X: Xr, nu: 10, nv: 5 });
+    });
+    addSphere(m, Bk, 0.085, flat(RB[1], 1));
+    m.win = [0.9, 1];
+    for (i = 0; i < bdrops.length; i++) addSphere(m, bdrops[i], (0.03 + rnd() * 0.012) * (pose ? 1 : 0.02), flat([238, 246, 255], 1.35));
+    m.win = [0, 0.001];
   } else if (kind === 'rose') {
     var Q = { c0: [52, 6, 16], c1: [158, 16, 46], c2: [214, 40, 70], rim: [255, 146, 160] }, N = 30;
     for (i = 0; i < N; i++) {
@@ -206,7 +269,7 @@ function build(kind, pose) {
       c0: [120, 158, 72], c1: [206, 222, 160], c2: [250, 246, 228], midAt: 0.45, rimC: [255, 255, 255], rimAmt: 0.2, ao0: 0.8, X: tiltB, nu: 10, nv: 6
     });
   }
-  var pal = kind === 'peony' ? [[244, 92, 154], [255, 168, 206], [255, 218, 234]] : kind === 'rose' ? [[158, 16, 46], [214, 40, 70], [255, 146, 160]] : [[236, 226, 200], [255, 250, 238], [255, 255, 255]];
+  var pal = kind === 'peony' || kind === 'bouquet' ? [[244, 92, 154], [255, 168, 206], [255, 218, 234]] : kind === 'rose' ? [[158, 16, 46], [214, 40, 70], [255, 146, 160]] : [[236, 226, 200], [255, 250, 238], [255, 255, 255]];
   var fm = newMesh();
   addPetal(fm, { phi: 0, L: 0.2, W: 0.17, th0: 80 * DEG, curl: -50 * DEG, cup: 0.4, wrap: 0, r0: -0.08, y0: 0, shape: 'round', c0: pal[0], c1: pal[1], c2: pal[2], midAt: 0.5, ao0: 0.85, nu: 4, nv: 4 });
   return { plant: bake(m), fall: bake(fm) };
@@ -215,6 +278,10 @@ function buildMorph(kind) { var a = build(kind, 1), b = build(kind, 0); a.plant.
 
 // ---------- рендер ----------
 var MESH = {};
+// Кадр: uw/uh — размер единицы модели в долях ширины/высоты, cy — где по высоте ноль модели, lift — подъём модели;
+// fall — сколько лепестков падает, fy/fh/fw — откуда, как далеко и как широко.
+var FRAME0 = { uw: 0.3, uh: 0.205, cy: 0.36, lift: 0, fall: 9, fy: 1.3, fh: 5.4, fw: 3.4 };
+var FRAME = { bouquet: { uw: 0.18, uh: 0.155, cy: 0.5, lift: 1.3, fall: 12, fy: 3.5, fh: 7.2, fw: 4.8 } };
 var LX = -0.43, LY = 0.67, LZ = 0.6;
 function rot(yaw, pitch) {
   var cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
@@ -266,10 +333,10 @@ function drawMesh(st, me, M, T, sway, gr) {
 }
 function setup(canvas, cols, rows, cell) {
   var ss = 2, mk = function (w, h) { var c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
-  var st = { cols: cols, rows: rows, cell: cell, ss: ss, RW: cols * ss, RH: rows * ss, S: mk(cols, rows), noise: new Float32Array(cols * rows), meshes: {} };
+  var st = { cols: cols, rows: rows, cell: cell, ss: ss, RW: cols * ss, RH: rows * ss, S: mk(cols, rows), noise: new Float32Array(cols * rows), noise2: new Float32Array(cols * rows) };
   st.zb = new Float32Array(st.RW * st.RH); st.col = new Float32Array(st.RW * st.RH * 3); st.unit = Math.min(st.RW * 0.3, st.RH * 0.205); st.cyy = st.RH * 0.36;
-  var r = mulberry(99), i; for (i = 0; i < st.noise.length; i++) st.noise[i] = r() * 2 - 1;
-  st.sc = st.S.getContext('2d'); st.im = st.sc.createImageData(cols, rows);
+  var r = mulberry(99), i; for (i = 0; i < st.noise.length; i++) { st.noise[i] = r() * 2 - 1; st.noise2[i] = r() * 2 - 1; }
+  st.sc = st.S.getContext('2d'); st.im = st.sc.createImageData(cols, rows); st.im2 = st.sc.createImageData(cols, rows);
   canvas.width = cols * cell; canvas.height = rows * cell; st.oc = canvas.getContext('2d');
   var tile = mk(cell, cell), tc = tile.getContext('2d');
   tc.fillStyle = 'rgba(0,0,0,' + (cell < 5 ? 0.26 : 0.42) + ')'; tc.fillRect(cell - 1, 0, 1, cell); tc.fillRect(0, cell - 1, cell, 1);
@@ -295,11 +362,12 @@ function render(canvas, kind, t, o) {
   var dt = vw.last == null ? 0 : Math.max(0, Math.min(0.1, t - vw.last)); vw.last = t;
   if (!o.still && !vw.drag) { if (vw.hold > 0) vw.hold -= dt; else vw.yaw += dt * 0.34; }
   st.zb.fill(1e9);
-  var gr = o.grow == null ? 1 : o.grow, rise = -(1 - smooth(0, 0.24, gr)) * 6.5, M = rot(o.yaw == null ? vw.yaw : o.yaw, o.pitch == null ? vw.pitch : o.pitch);
-  drawMesh(st, ms.plant, M, [M[1] * rise, M[4] * rise, M[7] * rise], o.still ? 0 : Math.sin(t * 0.8) * 0.012, gr);
-  for (i = 0; gr > 0.93 && i < 9; i++) {
+  var fr = FRAME[kind] || FRAME0, asm = o.asm == null ? 1 : o.asm; st.unit = Math.min(RW * fr.uw, RH * fr.uh); st.cyy = RH * fr.cy;
+  var gr = o.grow == null ? 1 : o.grow, rise = fr.lift - (1 - smooth(0, 0.24, gr)) * 6.5, M = rot(o.yaw == null ? vw.yaw : o.yaw, o.pitch == null ? vw.pitch : o.pitch);
+  drawMesh(st, ms.plant, M, [M[1] * rise, M[4] * rise, M[7] * rise], o.still ? 0 : Math.sin(t * 0.8) * 0.012 * smooth(0.8, 1, asm), gr);
+  for (i = 0; gr > 0.93 && i < fr.fall; i++) {
     var s1 = frac(i * 0.618 + 0.13), s2 = frac(i * 0.371 + 0.5);
-    drawMesh(st, ms.fall, rot(t * 0.9 * (i % 2 ? 1 : -1) + i * 2, t * 0.7 + i), [(s1 - 0.5) * 3.4 + Math.sin(t * 0.7 + i * 2.1) * 0.15, 1.3 - frac(s2 + t * 0.03 * (0.7 + s1)) * 5.4, (s2 - 0.5) * 2.4], 0, 1);
+    drawMesh(st, ms.fall, rot(t * 0.9 * (i % 2 ? 1 : -1) + i * 2, t * 0.7 + i), [(s1 - 0.5) * fr.fw + Math.sin(t * 0.7 + i * 2.1) * 0.15, fr.fy - frac(s2 + t * 0.03 * (0.7 + s1)) * fr.fh, (s2 - 0.5) * 2.4], 0, 1);
   }
   var zb = st.zb, col = st.col, d = st.im.data, q = 10, ss = st.ss;
   for (j = 0; j < rows; j++) for (i = 0; i < cols; i++) {
@@ -324,7 +392,25 @@ function render(canvas, kind, t, o) {
     for (e = 0; e < 8; e++) if (d[h4 + nb[e] + 3] === 255) { hc++; hr += d[h4 + nb[e]]; hg += d[h4 + nb[e] + 1]; hb += d[h4 + nb[e] + 2]; }
     if (hc >= 5) { d[h4] = hr / hc * 0.88; d[h4 + 1] = hg / hc * 0.88; d[h4 + 2] = hb / hc * 0.88; d[h4 + 3] = 255; }
   }
-  st.sc.putImageData(st.im, 0, 0);
+  var im = st.im;
+  if (asm < 0.999) {
+    // Сборка: каждая бусина летит на своё место из россыпи; нижние ряды встают первыми, верхние последними.
+    var d2 = st.im2.data, jt = -1, jb = 0; d2.fill(0);
+    for (j = 0; j < rows; j++) for (i = 0; i < cols; i++) if (d[(j * cols + i) * 4 + 3]) { if (jt < 0) jt = j; jb = j; break; }
+    var span = Math.max(1, jb - jt), wob = o.still ? 0 : 0.1;
+    for (j = 0; j < rows; j++) for (i = 0; i < cols; i++) {
+      var s4 = (j * cols + i) * 4; if (!d[s4 + 3]) continue;
+      var n1 = st.noise[j * cols + i] * 0.5 + 0.5, th = 0.6 * (jb - j) / span + 0.16 * n1, ee = smooth(th, th + 0.24, asm), kq = (1 - ee) * (1 - ee), tx = i, ty = j;
+      if (kq > 0.0005) {
+        var an = st.noise2[j * cols + i] * Math.PI + kq * 2.4 + wob * Math.sin(t * 0.5 + n1 * 40), rr = (0.16 + 1.2 * n1 * n1) * Math.max(cols, rows * 0.7) * kq;
+        tx = Math.round(i + Math.cos(an) * rr); ty = Math.round(j + Math.sin(an) * rr * 1.3 - kq * rows * 0.12);
+        if (tx < 0 || tx >= cols || ty < 0 || ty >= rows) continue;
+      }
+      var t4 = (ty * cols + tx) * 4; d2[t4] = d[s4]; d2[t4 + 1] = d[s4 + 1]; d2[t4 + 2] = d[s4 + 2]; d2[t4 + 3] = 255;
+    }
+    im = st.im2;
+  }
+  st.sc.putImageData(im, 0, 0);
   var oc = st.oc; oc.globalCompositeOperation = 'source-over'; oc.clearRect(0, 0, canvas.width, canvas.height);
   oc.imageSmoothingEnabled = false; oc.drawImage(st.S, 0, 0, canvas.width, canvas.height);
   oc.globalCompositeOperation = 'source-atop'; oc.fillStyle = st.pat; oc.fillRect(0, 0, canvas.width, canvas.height);
