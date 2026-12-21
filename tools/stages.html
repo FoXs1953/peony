@@ -16,7 +16,7 @@
 <div class="row" id="row"></div>
 <script src="../flower.js"></script>
 <script>
-  var stages = [0, 0.25, 0.5, 0.72, 0.85, 1], row = document.getElementById('row'), items = [];
+  var stages = [0, 0.25, 0.5, 0.78, 0.88, 1], row = document.getElementById('row'), items = [];
   stages.forEach(function (g) {
     var f = document.createElement('figure'), c = document.createElement('canvas'), t = document.createElement('figcaption');
     t.textContent = 'сборка ' + g; f.appendChild(c); f.appendChild(t); row.appendChild(f); items.push([c, g]);

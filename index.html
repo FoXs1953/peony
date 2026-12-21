@@ -18,7 +18,7 @@ body { overflow-x: hidden; }
 #stage { position: fixed; top: 0; left: 50%; height: 100%; width: auto; max-width: 100vw; transform: translateX(-50%); touch-action: pan-y; }
 /* Прозрачная зона поверх готового букета: на ней палец крутит модель во все стороны, вокруг неё — листает страницу. */
 #orbit { position: fixed; touch-action: none; -webkit-user-select: none; user-select: none; }
-#track { height: 500vh; }
+#track { height: 1100vh; }
 </style>
 </head>
 <body>
@@ -117,7 +117,8 @@ body { overflow-x: hidden; }
     requestAnimationFrame(frame);
     if (document.hidden) return;
     var t = ms / 1000, s = progress(), still = reduce.matches, was = cur, sec = Math.min(0.1, t - last), v = view; last = t;
-    cur = still ? s : cur + (s - cur) * (1 - Math.exp(-sec * 9)); if (Math.abs(s - cur) < 0.0004) cur = s;
+    // сборка идёт спокойно, даже если страницу листнули рывком: вперёд не быстрее 0,11 в секунду (весь путь — от 9 секунд), назад быстрее
+    cur = still ? s : cur + clamp((s - cur) * (1 - Math.exp(-sec * 5)), -0.3 * sec, 0.11 * sec); if (Math.abs(s - cur) < 0.0004) cur = s;
     relax(Math.abs(cur - was));
     if (!fingers.size && !still) { v.yaw += v.spin * sec * 60; v.spin *= Math.exp(-sec * 4.5); if (Math.abs(v.spin) < 0.0004) v.spin = 0; }
     // готовый букет сам медленно поворачивается, пока его не взяли рукой

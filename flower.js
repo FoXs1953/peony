@@ -120,6 +120,10 @@ function peonyHead(m, g, rnd, pose, X, o) {
         cup: R[5], wrap: R[6], r0: R[7], y0: R[8], shape: 'round', notch: 0.1 + f * 0.1, ruf: 0.03 + f * 0.035, rufK: 6 + rnd() * 4, rufPh: rnd() * 6,
         c0: P.c0, c1: lerp3(P.c1, P.c2, 0.4 * (1 - f) + tint * 0.2), c2: lerp3(P.c2, P.rim, 0.3 * (1 - f) + tint * 0.2), midAt: 0.45, rimC: P.rim, rimAmt: 0.45, ao0: 0.55, X: X, nu: o.nu || 14, nv: o.nv ? o.nv + (k < 3 ? o.edge || 0 : 0) : 12, streak: 0.13, veinAmt: 0.03, tip: 1.7
       };
+      if (o.wild) {
+        var h1 = frac(tint * 7.31) - 0.5, h2 = frac(tint * 13.7) - 0.5, side = Math.sin(po.phi + 0.9);
+        po.th0 += (h1 * 20 + side * 9) * DEG * (0.4 + 0.6 * (1 - f)); po.L *= 1 + h2 * 0.26 + side * 0.07; po.W *= 1 + h1 * 0.2; po.curl += h2 * 30 * DEG; po.ruf *= 1.9; po.notch *= 1.25;
+      }
       if (k < 5 && rnd() < dew) drops.push(petalPos(po, 0.5 + rnd() * 0.36, (rnd() - 0.5) * 1.1));
       if (!pose) { po.L *= 0.52 - 0.035 * k; po.W *= 0.6; po.th0 = (70 - 3 * k) * DEG; po.curl = -2 * po.th0; po.wrap = 1; po.cup = 0.1; po.r0 = 0.03; po.y0 = 0; po.ruf = 0; po.notch = 0; }
       addPetal(m, po);
@@ -169,7 +173,7 @@ function build(kind, pose, lod) {
     // Каждый цветок со стеблем и лист — своя группа: при сборке они прилетают сверху по очереди.
     var hi = lod !== 1, fine = lod === 2, PALS = [PINK, { c0: [232, 78, 128], c1: [255, 146, 180], c2: [255, 186, 206], rim: [255, 226, 234] },
       { c0: [112, 10, 66], c1: [204, 44, 122], c2: [238, 112, 170], rim: [255, 184, 216] }, { c0: [222, 54, 74], c1: [255, 122, 120], c2: [255, 180, 168], rim: [255, 224, 212] }];
-    var O = [0, -1.0, 0], K = [0, -2.4, 0], VB = -4.95, VT = -1.82, RD = 2.0, gno = 0;
+    var O = [0, -1.0, 0], K = [0, -2.4, 0], VB = -4.95, VT = -1.82, RD = 2.0, gno = 0, AZ0 = 0.371; // AZ0 — сторона, которой первый пион повёрнут к зрителю в начале страницы
     // новая группа: всё, что добавлено после вызова, прилетает сверху как одно целое вокруг точки pv; f — очередь прилёта 0..1 (меньше нуля — уже на месте)
     var grp = function (t, pv, f) {
       var h = frac(gno * 0.618 + 0.3), h2 = frac(gno * 0.377 + 0.11); gno++;
@@ -185,19 +189,26 @@ function build(kind, pose, lod) {
     var dirOf = function (az, deg) { var sb = Math.sin(deg * DEG); return [sb * Math.cos(az), Math.cos(deg * DEG), sb * Math.sin(az)]; };
     var onDome = function (dr, r) { return [O[0] + r * dr[0], O[1] + r * dr[1], O[2] + r * dr[2]]; };
     // стебель из глубины вазы через горлышко K к точке H
-    var stemTo = function (dr, H, rad, n) {
+    var stemTo = function (dr, H, rad, n, bend) {
       var A = [-0.3 * dr[0], -3.9 - rnd() * 0.3, -0.3 * dr[2]], Ki = [K[0] + 0.14 * dr[0], K[1], K[2] + 0.14 * dr[2]];
-      addTube(m, quad(A, [2 * Ki[0] - 0.5 * (A[0] + H[0]), 2 * Ki[1] - 0.5 * (A[1] + H[1]), 2 * Ki[2] - 0.5 * (A[2] + H[2])], H), rad, stemCol, n, 5);
+      var way = quad(A, [2 * Ki[0] - 0.5 * (A[0] + H[0]), 2 * Ki[1] - 0.5 * (A[1] + H[1]), 2 * Ki[2] - 0.5 * (A[2] + H[2])], H);
+      // bend — изгиб буквой S; в горлышке и под цветком стебель остаётся на своём месте
+      addTube(m, bend ? function (t) { var p = way(t), w = Math.sin(TAU * t) * (t < 0.5 ? 0.55 : 0.75); return [p[0] + bend[0] * w, p[1], p[2] + bend[1] * w]; } : way, rad, stemCol, n, 5); return way;
     };
     // цветок: [азимут, наклон от вертикали°, размер, палитра] — верхний, средний ярус из пяти, нижний из шести
-    var fls = [[0.5, 6, 0.84, 0]];
+    var fls = [[AZ0, 15, 0.84, 0]];
     for (i = 0; i < 5; i++) fls.push([0.3 + i * 1.2566 + (rnd() - 0.5) * 0.12, 41 + rnd() * 4, 0.74 + rnd() * 0.05, [1, 2, 0, 3, 1][i]]);
     for (i = 0; i < 6; i++) fls.push([0.82 + i * 1.0472 + (rnd() - 0.5) * 0.12, 64 + rnd() * 6, 0.66 + rnd() * 0.05, [0, 3, 2, 1, 0, 2][i]]);
     var hopt = fine ? { den: 0.95, nu: 12, nv: 10, stamens: 48, stR: 1.3 } : hi ? { den: 0.82, nu: 9, nv: 6, stamens: 30, stR: 1.6 } : { den: 0.7, nu: 7, nv: 5, stamens: 18, stR: 1.8 };
+    var BEND = [-0.3 * Math.sin(AZ0) - 0.1 * Math.cos(AZ0), 0.3 * Math.cos(AZ0) - 0.1 * Math.sin(AZ0)]; // изгиб первого стебля
     for (k = 0; k < fls.length; k++) {
       var F = fls[k], dr = dirOf(F[0], F[1]), H = onDome(dr, RD);
-      grp('fly', H, k ? 0.04 + k / 11 * 0.58 : -1); m.win = [0, 0.001]; stemTo(dr, H, 0.045, 14);
-      peonyHead(m, g, rnd, pose, place(H, dr, F[2]), { P: PALS[F[3]], s: F[2], den: hopt.den, nu: hopt.nu, nv: hopt.nv, stamens: hopt.stamens, stR: hopt.stR, dew: 0, edge: hi ? 4 : 0 });
+      grp('fly', H, k ? 0.04 + k / 11 * 0.58 : -1); m.win = [0, 0.001]; var way = stemTo(dr, H, 0.045, k ? 14 : 26, k ? null : BEND);
+      if (!k) [[-0.5, 0.95, 30, 0.58], [3.5, 1.1, 26, 0.7]].forEach(function (q) {
+        var w = Math.sin(TAU * q[3]) * 0.75, at = way(q[3]), Xs = shift([at[0] + BEND[0] * w, at[1], at[2] + BEND[1] * w]);
+        [[-0.7, 0.72, 16], [0.7, 0.72, 16], [0, 1, 0]].forEach(function (e) { var ls = leafO(g, AZ0 + Math.PI / 2 + q[0] + e[0], q[1] * e[1], 0.36, q[2] + e[2], 62, Xs); ls.nu = hi ? 14 : 10; ls.nv = hi ? 8 : 6; addPetal(m, ls); });
+      });
+      peonyHead(m, g, rnd, pose, place(H, dr, F[2]), { P: PALS[F[3]], s: F[2], den: hopt.den, nu: hopt.nu, nv: hopt.nv, stamens: hopt.stamens, stR: hopt.stR, dew: 0, edge: hi ? 4 : 0, wild: k ? 0 : 1 });
     }
     // пять некрупных пионов в глубине закрывают просветы между ярусами
     for (k = 0; k < 5; k++) {
@@ -308,7 +319,7 @@ var MESH = {};
 // Кадр: uw/uh — размер единицы модели в долях ширины/высоты, cy — где по высоте ноль модели, lift — подъём модели;
 // fall — сколько лепестков падает, fy/fh/fw — откуда, как далеко и как широко; swb/swk — с какой высоты и как сильно качается.
 var FRAME0 = { uw: 0.3, uh: 0.205, cy: 0.36, lift: 0, fall: 9, fy: 1.3, fh: 5.4, fw: 3.4, swb: 6, swk: 1 };
-var FRAME = { bouquet: { uw: 0.16, uh: 0.141, cy: 0.5, lift: 1.46, fall: 12, fy: 3.4, fh: 7.2, fw: 5.4, swb: 1.7, swk: 3 } };
+var FRAME = { bouquet: { uw: 0.13, uh: 0.114, cy: 0.5, lift: 1.46, fall: 12, fy: 3.4, fh: 7.2, fw: 5.4, swb: 1.7, swk: 3 } };
 var LX = -0.43, LY = 0.67, LZ = 0.6;
 // затемнение цвета: SHL[тень 0..127][доля канала от самого яркого 0..32] = тень^(1.8 − 0.8·доля): тёмные каналы гаснут быстрее, цвет в тени насыщеннее
 var SHL = new Float32Array(128 * 33);
@@ -402,6 +413,12 @@ function attach(canvas) {
   var up = function () { vw.drag = false; vw.hold = 1.6; canvas.style.cursor = 'grab'; };
   canvas.addEventListener('pointerup', up); canvas.addEventListener('pointercancel', up);
 }
+// поворот в осях экрана: a — наклон к зрителю, b — вбок; возвращает матрицу в осях модели (Mᵀ·R·M)
+function leanBy(M, a, b) {
+  var ca = Math.cos(a), sa = Math.sin(a), cb = Math.cos(b), sb = Math.sin(b), R = [cb, -sb * ca, sb * sa, sb, cb * ca, -cb * sa, 0, sa, ca], r = [], i, j, k, l;
+  for (i = 0; i < 3; i++) for (j = 0; j < 3; j++) { var v = 0; for (k = 0; k < 3; k++) for (l = 0; l < 3; l++) v += M[k * 3 + i] * R[k * 3 + l] * M[l * 3 + j]; r.push(v); }
+  return r;
+}
 // Что где стоит в этот момент: масштаб, поворот, положение каждой детали букета, падающие лепестки. Общая часть для обоих способов рисования.
 // st — рабочее состояние с размером кадра RW×RH; сюда же пишутся unit, cxx, cyy, swb и G (сдвиги групп или null).
 function scene(st, ms, kind, t, o, vw) {
@@ -413,17 +430,24 @@ function scene(st, ms, kind, t, o, vw) {
   // Сборка букета: детали по очереди прилетают сверху и встают на места над вазой, потом букет опускается в вазу, а ваза поднимается снизу.
   var GRP = ms.plant.groups; st.G = null;
   if (GRP && asm < 0.9995) {
-    var ng = GRP.length, GA = st.GA && st.GA.length === ng * 13 ? st.GA : (st.GA = new Float32Array(ng * 13)), low = 1 - smooth(0.72, 0.93, asm);
-    st.unit *= 1 - 0.12 * low;
+    var ng = GRP.length, GA = st.GA && st.GA.length === ng * 13 ? st.GA : (st.GA = new Float32Array(ng * 13)), low = 1 - smooth(0.78, 0.96, asm), lean = 1 - smooth(0.02, 0.34, asm);
+    st.unit *= 1 - 0.12 * low; st.cyy += RH * 0.13 * low; // пока вазы нет, букет ближе к середине экрана
     var flyH = st.cyy / st.unit * 1.25 + 2.5, vdrop = ((RH - st.cyy) / st.unit * 1.25 + 0.5) * low, hov = 0.45 * low + (o.still ? 0 : Math.sin(t * 1.1) * 0.05 * low);
     for (i = 0; i < ng; i++) {
       var G = GRP[i], gk = i * 13, pv = G.pv, ge = 1, r0 = 1, r1 = 0, r2 = 0, r3 = 0, r4 = 1, r5 = 0, r6 = 0, r8 = 1, ox = 0, oy = 0, oz = 0;
       if (G.t === 'fix') { GA[gk] = 0; continue; }
       if (G.t === 'vase') { ox = -vdrop * M[3]; oy = -vdrop * M[4]; oz = -vdrop * M[5]; }
       else {
-        if (G.f >= 0) ge = (asm - G.f * 0.56) / 0.16;
+        if (G.f >= 0) ge = (asm - G.f * 0.67) / 0.11;
         if (ge <= 0) { GA[gk] = 2; continue; }
         oy = hov;
+        // первый цветок, пока он один, наклонён к зрителю и вбок и чуть покачивается; в букете выпрямляется
+        if (G.f < 0 && lean > 0) {
+          var la = (0.3 + (o.still ? 0 : Math.sin(t * 0.7) * 0.03)) * lean, lb = (-0.2 + (o.still ? 0 : Math.sin(t * 0.9 + 1) * 0.035)) * lean, L = leanBy(M, la, lb), px = 0, py = -1.1, pz = 0;
+          GA[gk] = 1; for (var li = 0; li < 9; li++) GA[gk + 1 + li] = L[li];
+          GA[gk + 10] = px - (L[0] * px + L[1] * py + L[2] * pz); GA[gk + 11] = oy + py - (L[3] * px + L[4] * py + L[5] * pz); GA[gk + 12] = pz - (L[6] * px + L[7] * py + L[8] * pz);
+          continue;
+        }
         if (ge < 1) {
           var gm = ge - 1, gq = -(1.9 * gm * gm * gm + 0.9 * gm * gm), ca = Math.cos(G.sp * gq), sa = Math.sin(G.sp * gq), cb = Math.cos(G.tl * gq), sb = Math.sin(G.tl * gq);
           r0 = cb * ca; r1 = -sb; r2 = cb * sa; r3 = sb * ca; r4 = cb; r5 = sb * sa; r6 = -sa; r8 = ca;
