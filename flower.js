@@ -1,6 +1,6 @@
 // Движок цветка: 3D-модель, свой растеризатор и вид «алмазная мозаика». Без библиотек.
-// Использование: FlowerArt.render(canvas, 'bouquet' | 'peony', секунды, { asm: 0..1, grow: 0..1, yaw, pitch, cols, rows, cell, still, lod })
-// asm — сборка букета (0 — один цветок, дальше остальные прилетают сверху, с 0.72 букет встаёт в вазу, 1 — готово), grow — насколько раскрыты цветы, lod: 1 — облегчённая модель.
+// Использование: FlowerArt.render(canvas, 'bouquet' | 'peony', секунды, { asm: 0..1, grow: 0..1, yaw, pitch, cols, rows, cell, still, lod, zoom, panX, panY, soft })
+// asm — сборка букета (0 — один цветок, дальше остальные прилетают сверху, с 0.72 букет встаёт в вазу, 1 — готово), grow — насколько раскрыты цветы, lod: 1 — облегчённая модель, soft — рисовать процессором, а не видеокартой.
 window.FlowerArt = (function () {
 // Тело функции: 3D-модели цветов (лепестки = изогнутые поверхности), свой растеризатор и мозаика. Возвращает FA.
 var TAU = Math.PI * 2, DEG = Math.PI / 180;
@@ -67,7 +67,8 @@ function petalCol(o, u, v) {
   if (o.paint) o.paint(c, u, v);
   var a0 = o.ao0 == null ? 0.5 : o.ao0; c[3] = a0 + (1 - a0) * smooth(0, 0.6, u); return c;
 }
-function addPetal(m, o) { addGrid(m, o.nu || 10, o.nv || 8, function (u, v) { return petalPos(o, u, v); }, function (u, v) { return petalCol(o, u, v); }); }
+// tip > 1 сгущает сетку к кончику лепестка: там контур круглый, и без этого он выглядит угловатым
+function addPetal(m, o) { var k = o.tip || 1, f = function (u) { return k === 1 ? u : 1 - Math.pow(1 - u, k); }; addGrid(m, o.nu || 10, o.nv || 8, function (u, v) { return petalPos(o, f(u), v); }, function (u, v) { return petalCol(o, f(u), v); }); }
 function addTube(m, path, rad, col, nu, nv) {
   addGrid(m, nu || 12, nv || 6, function (u, v) {
     var c = path(u), a = path(Math.min(1, u + 0.02)), b = path(Math.max(0, u - 0.02));
@@ -117,7 +118,7 @@ function peonyHead(m, g, rnd, pose, X, o) {
       var tint = rnd(), po = {
         phi: off + i / n * TAU + (rnd() - 0.5) * 0.3, L: R[1] * (0.9 + rnd() * (0.14 + f * 0.16)), W: R[2] * (0.92 + rnd() * 0.2), th0: (R[3] + (rnd() - 0.5) * (8 + k * 4)) * DEG, curl: (R[4] + (rnd() - 0.5) * (10 + k * 5)) * DEG,
         cup: R[5], wrap: R[6], r0: R[7], y0: R[8], shape: 'round', notch: 0.1 + f * 0.1, ruf: 0.03 + f * 0.035, rufK: 6 + rnd() * 4, rufPh: rnd() * 6,
-        c0: P.c0, c1: lerp3(P.c1, P.c2, 0.4 * (1 - f) + tint * 0.2), c2: lerp3(P.c2, P.rim, 0.3 * (1 - f) + tint * 0.2), midAt: 0.45, rimC: P.rim, rimAmt: 0.45, ao0: 0.55, X: X, nu: o.nu || 14, nv: o.nv || 12, streak: 0.13, veinAmt: 0.03
+        c0: P.c0, c1: lerp3(P.c1, P.c2, 0.4 * (1 - f) + tint * 0.2), c2: lerp3(P.c2, P.rim, 0.3 * (1 - f) + tint * 0.2), midAt: 0.45, rimC: P.rim, rimAmt: 0.45, ao0: 0.55, X: X, nu: o.nu || 14, nv: o.nv ? o.nv + (k < 3 ? o.edge || 0 : 0) : 12, streak: 0.13, veinAmt: 0.03, tip: 1.7
       };
       if (k < 5 && rnd() < dew) drops.push(petalPos(po, 0.5 + rnd() * 0.36, (rnd() - 0.5) * 1.1));
       if (!pose) { po.L *= 0.52 - 0.035 * k; po.W *= 0.6; po.th0 = (70 - 3 * k) * DEG; po.curl = -2 * po.th0; po.wrap = 1; po.cup = 0.1; po.r0 = 0.03; po.y0 = 0; po.ruf = 0; po.notch = 0; }
@@ -129,7 +130,7 @@ function peonyHead(m, g, rnd, pose, X, o) {
   for (i = 0; i < ns; i++) {
     var a = rnd() * TAU, d = 0.02 + Math.sqrt(rnd()) * 0.27, tip = X([Math.cos(a) * d * 1.15, 0.48 + rnd() * 0.12 - d * 0.5, Math.sin(a) * d * 1.15]), bs = X([Math.cos(a) * d * 0.5, 0.05, Math.sin(a) * d * 0.5]);
     if (!pose) tip = [bs[0] + (tip[0] - bs[0]) * 0.15, bs[1] + (tip[1] - bs[1]) * 0.15, bs[2] + (tip[2] - bs[2]) * 0.15];
-    addTube(m, line(bs, tip), function (u) { return (u > 0.7 ? 0.034 : 0.011) * sr * (pose ? 1 : 0.3); }, function (u) { var c = u > 0.7 ? lerp3([236, 164, 28], [255, 236, 150], (u - 0.7) / 0.3) : [214, 196, 112]; c[3] = 0.7 + 0.4 * u; return c; }, 5, 4);
+    addTube(m, line(bs, tip), function (u) { return (u > 0.7 ? 0.036 * (1 - 0.6 * smooth(0.82, 1, u)) : 0.011) * sr * (pose ? 1 : 0.3); }, function (u) { var c = u > 0.7 ? lerp3([236, 164, 28], [255, 236, 150], (u - 0.7) / 0.3) : [214, 196, 112]; c[3] = 0.7 + 0.4 * u; return c; }, 5, o.edge ? 6 : 4);
   }
   for (i = 0; i < 5; i++) addTube(m, line(X([Math.cos(i * 1.257) * 0.05, 0.05, Math.sin(i * 1.257) * 0.05]), X([Math.cos(i * 1.257) * 0.09, pose ? 0.4 : 0.15, Math.sin(i * 1.257) * 0.09])), function (u) { return 0.05 * s * Math.sin(Math.PI * (0.15 + 0.8 * u)) * (pose ? 1 : 0.4); }, function (u) { var c = lerp3([150, 190, 96], [226, 120, 150], u * u); c[3] = 1; return c; }, 5, 5);
   m.win = [0.38, 0.72];
@@ -164,11 +165,11 @@ function build(kind, pose, lod) {
     });
     for (i = 0; i < 5; i++) addPetal(m, leafO(g, i * TAU / 5 + 0.3, 0.3, 0.2, 55, -75, shift(bp)));
   } else if (kind === 'bouquet') {
-    // Букет в вазе: двенадцать пионов куполом в два яруса, бутоны, листья, веточки гипсофилы; стебли уходят в фарфоровую вазу.
-    // Каждый цветок со стеблем, лист и веточка — своя группа: при сборке они прилетают сверху по очереди.
-    var hi = !lod, PALS = [PINK, { c0: [232, 104, 142], c1: [255, 178, 202], c2: [255, 216, 226], rim: [255, 240, 244] },
+    // Букет в вазе: двенадцать пионов куполом в два яруса, бутоны и листья; стебли уходят в вазу.
+    // Каждый цветок со стеблем и лист — своя группа: при сборке они прилетают сверху по очереди.
+    var hi = lod !== 1, fine = lod === 2, PALS = [PINK, { c0: [232, 78, 128], c1: [255, 146, 180], c2: [255, 186, 206], rim: [255, 226, 234] },
       { c0: [112, 10, 66], c1: [204, 44, 122], c2: [238, 112, 170], rim: [255, 184, 216] }, { c0: [222, 54, 74], c1: [255, 122, 120], c2: [255, 180, 168], rim: [255, 224, 212] }];
-    var O = [0, -1.0, 0], K = [0, -2.4, 0], VB = -4.5, VT = -1.85, RD = 2.0, bdrops = [], gno = 0;
+    var O = [0, -1.0, 0], K = [0, -2.4, 0], VB = -4.95, VT = -1.82, RD = 2.0, gno = 0;
     // новая группа: всё, что добавлено после вызова, прилетает сверху как одно целое вокруг точки pv; f — очередь прилёта 0..1 (меньше нуля — уже на месте)
     var grp = function (t, pv, f) {
       var h = frac(gno * 0.618 + 0.3), h2 = frac(gno * 0.377 + 0.11); gno++;
@@ -192,72 +193,54 @@ function build(kind, pose, lod) {
     var fls = [[0.5, 6, 0.84, 0]];
     for (i = 0; i < 5; i++) fls.push([0.3 + i * 1.2566 + (rnd() - 0.5) * 0.12, 41 + rnd() * 4, 0.74 + rnd() * 0.05, [1, 2, 0, 3, 1][i]]);
     for (i = 0; i < 6; i++) fls.push([0.82 + i * 1.0472 + (rnd() - 0.5) * 0.12, 64 + rnd() * 6, 0.66 + rnd() * 0.05, [0, 3, 2, 1, 0, 2][i]]);
-    var hopt = hi ? { den: 0.82, nu: 9, nv: 6, stamens: 30, stR: 1.6, dew: 0.06 } : { den: 0.7, nu: 7, nv: 5, stamens: 18, stR: 1.8, dew: 0.05 };
+    var hopt = fine ? { den: 0.95, nu: 12, nv: 10, stamens: 48, stR: 1.3 } : hi ? { den: 0.82, nu: 9, nv: 6, stamens: 30, stR: 1.6 } : { den: 0.7, nu: 7, nv: 5, stamens: 18, stR: 1.8 };
     for (k = 0; k < fls.length; k++) {
       var F = fls[k], dr = dirOf(F[0], F[1]), H = onDome(dr, RD);
       grp('fly', H, k ? 0.04 + k / 11 * 0.58 : -1); m.win = [0, 0.001]; stemTo(dr, H, 0.045, 14);
-      bdrops = bdrops.concat(peonyHead(m, g, rnd, pose, place(H, dr, F[2]), { P: PALS[F[3]], s: F[2], den: hopt.den, nu: hopt.nu, nv: hopt.nv, stamens: hopt.stamens, stR: hopt.stR, dew: hopt.dew }));
+      peonyHead(m, g, rnd, pose, place(H, dr, F[2]), { P: PALS[F[3]], s: F[2], den: hopt.den, nu: hopt.nu, nv: hopt.nv, stamens: hopt.stamens, stR: hopt.stR, dew: 0, edge: hi ? 4 : 0 });
+    }
+    // пять некрупных пионов в глубине закрывают просветы между ярусами
+    for (k = 0; k < 5; k++) {
+      var di = dirOf(0.93 + k * 1.2566, 27 + (k % 2) * 5), Hi = onDome(di, 1.72);
+      grp('fly', Hi, 0.3 + k * 0.07); m.win = [0, 0.001]; stemTo(di, Hi, 0.035, 10);
+      peonyHead(m, g, rnd, pose, place(Hi, di, 0.5), { P: PALS[[2, 3, 2, 0, 3][k]], s: 0.5, den: fine ? 0.8 : 0.62, nu: fine ? 9 : 7, nv: fine ? 8 : 5, stamens: fine ? 26 : 14, stR: 1.8, dew: 0, edge: fine ? 2 : 0 });
     }
     m.win = [0, 0.001];
     for (k = 0; k < 4; k++) {
-      var db = dirOf(0.93 + k * 1.2566 + (k === 3 ? 0.6 : 0), 55 + k * 3), Hb = onDome(db, 2.4), Xb = place(Hb, db, 0.95), Pb = PALS[[0, 2, 3, 1][k]];
+      var db = dirOf(0.93 + k * 1.2566 + (k === 3 ? 0.6 : 0), 55 + k * 3), Hb = onDome(db, 2.4), Xb = place(Hb, db, 1.25), Pb = PALS[[0, 2, 3, 1][k]];
       grp('fly', Hb, 0.64 + k * 0.04); stemTo(db, Hb, 0.032, 12);
       for (i = 0; i < 7; i++) addPetal(m, {
         phi: i * 2.4, L: 0.36 + (i % 2) * 0.04, W: 0.42, th0: 42 * DEG, curl: -112 * DEG, cup: 0.2, wrap: 1, r0: 0.03, y0: 0, shape: 'round',
         c0: Pb.c0, c1: Pb.c1, c2: Pb.c2, midAt: 0.5, rimC: Pb.rim, rimAmt: 0.4, ao0: 0.7, X: Xb, nu: 8, nv: 6
       });
-      for (i = 0; i < 5; i++) { var sq = leafO(g, i * TAU / 5 + 0.3, 0.3, 0.2, 55, -75, Xb); sq.nu = 8; sq.nv = 5; addPetal(m, sq); }
+      for (i = 0; i < 5; i++) { var sq = leafO(g, i * TAU / 5 + 0.3, 0.24, 0.13, 68, -58, Xb); sq.nu = 8; sq.nv = 5; addPetal(m, sq); }
     }
     // листья: юбка над краем вазы и заполнители между ярусами
     for (k = 0; k < 9; k++) {
       var la = k * 0.698 + 0.14 + (rnd() - 0.5) * 0.2, Xl = shift([0.3 * Math.cos(la), -1.62, 0.3 * Math.sin(la)]), LL = 1.5 + rnd() * 0.3, lt = 60 + rnd() * 9;
       grp('fly', [0.3 * Math.cos(la), -1.62, 0.3 * Math.sin(la)], 0.74 + k / 8 * 0.26);
-      [[-0.6, 0.8, 1, 6], [0.6, 0.8, 1, 6], [0, 1, 1.05, 0]].forEach(function (q) { var lo = leafO(g, la + q[0], LL * q[1], 0.62 * q[2], lt + q[3], 34, Xl); lo.nu = hi ? 14 : 10; lo.nv = hi ? 8 : 6; addPetal(m, lo); });
-      if (k % 2) bdrops.push(petalPos(leafO(g, la, LL, 0.65, lt, 34, Xl), 0.5 + rnd() * 0.3, (rnd() - 0.5) * 0.8));
+      [[-0.6, 0.8, 1, 6], [0.6, 0.8, 1, 6], [0, 1, 1.05, 0]].forEach(function (q) { var lo = leafO(g, la + q[0], LL * q[1], 0.62 * q[2], lt + q[3], 34, Xl); lo.nu = fine ? 20 : hi ? 14 : 10; lo.nv = fine ? 12 : hi ? 8 : 6; addPetal(m, lo); });
     }
-    for (k = 0; k < 9; k++) { var fa = 0.5 + k * 0.698; grp('fly', [0.22 * Math.cos(fa), -1.45, 0.22 * Math.sin(fa)], 0.2 + k / 8 * 0.4); var fo = leafO(g, fa, 1.5 + rnd() * 0.3, 0.55, 34 + (k % 3) * 9 + rnd() * 5, 26, shift([0.22 * Math.cos(fa), -1.45, 0.22 * Math.sin(fa)])); fo.nu = hi ? 14 : 10; fo.nv = hi ? 8 : 6; addPetal(m, fo); }
-    // гипсофила: тонкие веточки с белыми шариками между пионами
-    for (k = 0; k < (hi ? 10 : 6); k++) {
-      var gd = dirOf(rnd() * TAU, 22 + rnd() * 58), gt = onDome(gd, 2.62);
-      grp('fly', gt, 0.5 + k / 9 * 0.32); addTube(m, line(onDome(gd, 0.4), gt), 0.016, stemCol, 3, 3);
-      for (i = 0; i < 6; i++) addSphere(m, [gt[0] + (rnd() - 0.5) * 0.5, gt[1] + (rnd() - 0.5) * 0.4, gt[2] + (rnd() - 0.5) * 0.5], 0.05 + rnd() * 0.025, flat([252, 250, 242], 1.1));
-    }
-    // ваза: тело вращения по профилю [высота 0..1, радиус]; белый фарфор с кобальтовой росписью и тонкой золотой каймой
-    var prof = [[0, 0.64], [0.035, 0.64], [0.075, 0.5], [0.22, 0.84], [0.44, 1.13], [0.62, 1.0], [0.8, 0.56], [0.9, 0.52], [1, 0.76]];
-    var vr = function (u) {
-      var q = 0; while (q < prof.length - 2 && u > prof[q + 1][0]) q++;
-      var p0 = prof[Math.max(0, q - 1)], p1 = prof[q], p2 = prof[q + 1], p3 = prof[Math.min(prof.length - 1, q + 2)], h = p2[0] - p1[0], t = (u - p1[0]) / h, t2 = t * t, t3 = t2 * t;
-      var m1 = (p2[1] - p0[1]) / (p2[0] - p0[0]) * h, m2 = (p3[1] - p1[1]) / (p3[0] - p1[0]) * h;
-      return (2 * t3 - 3 * t2 + 1) * p1[1] + (t3 - 2 * t2 + t) * m1 + (-2 * t3 + 3 * t2) * p2[1] + (t3 - t2) * m2;
+    for (k = 0; k < 9; k++) { var fa = 0.5 + k * 0.698; grp('fly', [0.22 * Math.cos(fa), -1.45, 0.22 * Math.sin(fa)], 0.2 + k / 8 * 0.4); var fo = leafO(g, fa, 1.5 + rnd() * 0.3, 0.55, 34 + (k % 3) * 9 + rnd() * 5, 26, shift([0.22 * Math.cos(fa), -1.45, 0.22 * Math.sin(fa)])); fo.nu = fine ? 20 : hi ? 14 : 10; fo.nv = fine ? 12 : hi ? 8 : 6; addPetal(m, fo); }
+    // ваза: матовая керамика с округлыми рёбрами, которые закручиваются по спирали. Контур — точки [радиус, высота] от дна через край внутрь горла
+    var RIM = [[0, 0], [0.42, 0], [0.54, 0.05], [0.72, 0.6], [0.93, 1.35], [0.99, 1.9], [0.83, 2.42], [0.63, 2.7], [0.63, 2.86], [0.7, 2.96], [0.67, 3], [0.59, 2.95], [0.53, 2.7], [0.53, 2.3]], RN = 16, TW = 1.9;
+    var spl = function (P, w) {
+      var q = Math.min(P.length - 2, Math.floor(w * (P.length - 1))), t = w * (P.length - 1) - q, p0 = P[Math.max(0, q - 1)], p1 = P[q], p2 = P[q + 1], p3 = P[Math.min(P.length - 1, q + 2)];
+      var f = function (k) { return 0.5 * (2 * p1[k] + (p2[k] - p0[k]) * t + (2 * p0[k] - 5 * p1[k] + 4 * p2[k] - p3[k]) * t * t + (3 * p1[k] - p0[k] - 3 * p2[k] + p3[k]) * t * t * t); };
+      return [Math.max(0, f(0)), f(1)];
     };
-    var IV = [248, 245, 238], BL = [30, 62, 168], GD = [226, 180, 86], VH = VT - VB;
+    var VH = VT - VB, top = 0; RIM.forEach(function (q, i) { if (q[1] === 3) top = i / (RIM.length - 1); });
+    // сетка закручена вместе с рёбрами: бороздка всегда идёт ровно по линии вершин, без ступенек
+    var rib = function (v) { return Math.abs(Math.cos(Math.PI * v * RN / 2)); };
     grp('vase', [0, 0, 0], 0);
-    addGrid(m, hi ? 64 : 44, hi ? 128 : 88, function (u, v) {
-      var an = Math.PI * v, r = vr(u); return [r * Math.cos(an), VB + u * VH, r * Math.sin(an)];
+    addGrid(m, fine ? 90 : hi ? 60 : 42, fine ? 256 : hi ? 192 : 128, function (u, v) {
+      var q = spl(RIM, u), y = q[1], an = Math.PI * v - TW * y / 3, fd = u < top ? smooth(0.02, 0.3, y) * (1 - smooth(2.7, 2.93, y)) : 0, r = q[0] * (1 + 0.08 * fd * (rib(v) - 0.7));
+      return [r * Math.cos(an), VB + y / 3 * VH, r * Math.sin(an)];
     }, function (u, v) {
-      var an = Math.PI * v + Math.PI, kb = 0, gold = 0;
-      // кайма: золото по краю горла и ножки, синие пояски на горле и плечах
-      if (u > 0.975 || u < 0.03) gold = 1;
-      else if (u > 0.9 || Math.abs(u - 0.8) < 0.014 || Math.abs(u - 0.085) < 0.014) kb = 1;
-      // ряд капель на плечах
-      var sx = (frac(an / TAU * 18) - 0.5) * 0.3, sy = (u - 0.715) * VH;
-      if (sx * sx / 0.0036 + sy * sy / 0.012 < 1) kb = 1;
-      // зубцы у ножки
-      var tri = 1 - Math.abs(2 * frac(an / TAU * 14) - 1);
-      if (u > 0.1 && u < 0.11 + 0.11 * tri) kb = 0.9;
-      // четыре розетки на самом широком месте: шесть лепестков мазком (темнее к краю), по листу с боков и три точки между ними
-      var dx = (frac(an / TAU * 4 + 0.5) - 0.5) * 1.78, dy = (u - 0.43) * VH, rr = Math.sqrt(dx * dx + dy * dy), th = Math.atan2(dy, dx);
-      var tp = (frac(th / TAU * 6 + 0.5) - 0.5) * TAU / 6, ex = (rr * Math.cos(tp) - 0.26) / 0.17, ey = rr * Math.sin(tp) / 0.115, ed = ex * ex + ey * ey;
-      if (rr < 0.085) kb = 0.95; else if (rr < 0.12) kb = 0; else if (ed < 1) kb = 0.5 + 0.5 * ed;
-      var lx = Math.abs(dx) - 0.6, ly = dy + 0.16, lu = lx * 0.82 + ly * 0.57, lv = -lx * 0.57 + ly * 0.82;
-      if (lu * lu / 0.05 + lv * lv / 0.0064 < 1) kb = Math.abs(lv) < 0.016 ? 0.25 : 0.9;
-      var qx = Math.abs(dx) - 0.89, qy = Math.abs(dy) < 0.13 ? dy : Math.abs(dy) - 0.26;
-      if (qx * qx + qy * qy < 0.0042) kb = 1;
-      var c = gold ? [GD[0], GD[1], GD[2]] : lerp3(IV, BL, kb); c[3] = 0.84 + 0.2 * u; return c;
+      var q = spl(RIM, u), y = q[1], inn = u > top + 0.03, fd = inn ? 0 : smooth(0.02, 0.3, y) * (1 - smooth(2.7, 2.93, y));
+      var ao = inn ? 0.42 - 0.34 * smooth(0, 0.45, 3 - y) : (0.7 + 0.3 * smooth(0, 1.1, y)) * (1 - 0.45 * fd * (1 - Math.min(1, rib(v) * 1.6)));
+      return [238, 226, 212, ao];
     });
-    addGrid(m, 1, 20, function (u, v) { var an = Math.PI * v, r = 0.58 * u; return [r * Math.cos(an), VT - 0.14, r * Math.sin(an)]; }, flat([22, 40, 30], 0.7));
-    grp('dew', [0, 0, 0], 0); m.win = [0.9, 1];
-    for (i = 0; i < bdrops.length; i++) addSphere(m, bdrops[i], (0.034 + rnd() * 0.014) * (pose ? 1 : 0.02), flat([238, 246, 255], 1.35));
     m.win = [0, 0.001]; m.grp = 0;
   } else if (kind === 'rose') {
     var Q = { c0: [52, 6, 16], c1: [158, 16, 46], c2: [214, 40, 70], rim: [255, 146, 160] }, N = 30;
@@ -325,7 +308,7 @@ var MESH = {};
 // Кадр: uw/uh — размер единицы модели в долях ширины/высоты, cy — где по высоте ноль модели, lift — подъём модели;
 // fall — сколько лепестков падает, fy/fh/fw — откуда, как далеко и как широко; swb/swk — с какой высоты и как сильно качается.
 var FRAME0 = { uw: 0.3, uh: 0.205, cy: 0.36, lift: 0, fall: 9, fy: 1.3, fh: 5.4, fw: 3.4, swb: 6, swk: 1 };
-var FRAME = { bouquet: { uw: 0.16, uh: 0.146, cy: 0.5, lift: 1.22, fall: 12, fy: 3.4, fh: 7.2, fw: 5.4, swb: 1.7, swk: 3 } };
+var FRAME = { bouquet: { uw: 0.16, uh: 0.141, cy: 0.5, lift: 1.46, fall: 12, fy: 3.4, fh: 7.2, fw: 5.4, swb: 1.7, swk: 3 } };
 var LX = -0.43, LY = 0.67, LZ = 0.6;
 // затемнение цвета: SHL[тень 0..127][доля канала от самого яркого 0..32] = тень^(1.8 − 0.8·доля): тёмные каналы гаснут быстрее, цвет в тени насыщеннее
 var SHL = new Float32Array(128 * 33);
@@ -361,7 +344,7 @@ function drawMesh(st, me, M, T, sway, gr) {
     var df = nx * LX + ny * LY + nz * LZ; if (df < 0) df = 0;
     var hh = nx * -0.24 + ny * 0.37 + nz * 0.9, spc = 0; if (hh > 0.8) { var h2 = hh * hh, h4 = h2 * h2, h8 = h4 * h4; spc = h8 * h8 * h8 * h4 * h2 * 34; }
     var sh = (0.64 + 0.5 * df + 0.16 * (1 - nz) * (1 - nz)) * AO[i], s = D / (D - vz);
-    px0 = RW * 0.5 + vx * s * unit; py0 = st.cyy - vy * s * unit; sx[i] = px0; sy[i] = py0; sz[i] = D - vz;
+    px0 = st.cxx + vx * s * unit; py0 = st.cyy - vy * s * unit; sx[i] = px0; sy[i] = py0; sz[i] = D - vz;
     if (px0 < bx0) bx0 = px0; if (px0 > bx1) bx1 = px0; if (py0 < by0) by0 = py0; if (py0 > by1) by1 = py0;
     var cr = C[i * 3], cg = C[i * 3 + 1], cb = C[i * 3 + 2];
     if (sh < 1) { var mx = 32 / Math.max(cr, cg, cb, 1), si = (sh * 127 + 0.5 | 0) * 33; cr *= SHL[si + (cr * mx + 0.5 | 0)]; cg *= SHL[si + (cg * mx + 0.5 | 0)]; cb *= SHL[si + (cb * mx + 0.5 | 0)]; }
@@ -419,14 +402,13 @@ function attach(canvas) {
   var up = function () { vw.drag = false; vw.hold = 1.6; canvas.style.cursor = 'grab'; };
   canvas.addEventListener('pointerup', up); canvas.addEventListener('pointercancel', up);
 }
-function render(canvas, kind, t, o) {
-  o = o || {}; var cols = o.cols || 220, rows = o.rows || 312, cell = o.cell || 4;
-  var st = canvas.__fa; if (!st || st.cols !== cols || st.rows !== rows || st.cell !== cell) st = setup(canvas, cols, rows, cell);
-  var lod = o.lod ? 1 : 0, ms = MESH[kind + lod] || (MESH[kind + lod] = buildMorph(kind, lod)), vw = view(canvas), RW = st.RW, RH = st.RH, i, j;
+// Что где стоит в этот момент: масштаб, поворот, положение каждой детали букета, падающие лепестки. Общая часть для обоих способов рисования.
+// st — рабочее состояние с размером кадра RW×RH; сюда же пишутся unit, cxx, cyy, swb и G (сдвиги групп или null).
+function scene(st, ms, kind, t, o, vw) {
+  var RW = st.RW, RH = st.RH, i;
   var dt = vw.last == null ? 0 : Math.max(0, Math.min(0.1, t - vw.last)); vw.last = t;
   if (!o.still && !vw.drag) { if (vw.hold > 0) vw.hold -= dt; else vw.yaw += dt * 0.34; }
-  st.zb.fill(1e9); st.bx0 = st.by0 = 1e9; st.bx1 = st.by1 = -1e9;
-  var fr = FRAME[kind] || FRAME0, asm = o.asm == null ? 1 : o.asm; st.unit = Math.min(RW * fr.uw, RH * fr.uh); st.cyy = RH * fr.cy; st.swb = fr.swb;
+  var fr = FRAME[kind] || FRAME0, asm = o.asm == null ? 1 : o.asm; st.unit = Math.min(RW * fr.uw, RH * fr.uh); st.cyy = RH * fr.cy; st.cxx = RW * 0.5; st.swb = fr.swb;
   var gr = o.grow == null ? 1 : o.grow, rise = fr.lift - (1 - smooth(0, 0.24, gr)) * 6.5, M = rot(o.yaw == null ? vw.yaw : o.yaw, o.pitch == null ? vw.pitch : o.pitch);
   // Сборка букета: детали по очереди прилетают сверху и встают на места над вазой, потом букет опускается в вазу, а ваза поднимается снизу.
   var GRP = ms.plant.groups; st.G = null;
@@ -437,7 +419,6 @@ function render(canvas, kind, t, o) {
     for (i = 0; i < ng; i++) {
       var G = GRP[i], gk = i * 13, pv = G.pv, ge = 1, r0 = 1, r1 = 0, r2 = 0, r3 = 0, r4 = 1, r5 = 0, r6 = 0, r8 = 1, ox = 0, oy = 0, oz = 0;
       if (G.t === 'fix') { GA[gk] = 0; continue; }
-      if (G.t === 'dew') { GA[gk] = asm < 0.93 ? 2 : 0; continue; }
       if (G.t === 'vase') { ox = -vdrop * M[3]; oy = -vdrop * M[4]; oz = -vdrop * M[5]; }
       else {
         if (G.f >= 0) ge = (asm - G.f * 0.56) / 0.16;
@@ -455,12 +436,35 @@ function render(canvas, kind, t, o) {
     }
     st.G = GA;
   }
-  drawMesh(st, ms.plant, M, [M[1] * rise, M[4] * rise, M[7] * rise], o.still ? 0 : Math.sin(t * 0.8) * 0.012 * fr.swk * smooth(0.93, 1, asm), gr);
-  st.G = null;
+  // собранный букет при любом наклоне целиком помещается по высоте
+  if (GRP && asm > 0.93) {
+    var P = ms.plant.p, n = ms.plant.n, stp = Math.max(3, Math.floor(n / 700)), y0 = 1e9, y1 = -1e9, w = smooth(0.93, 1, asm);
+    for (i = 0; i < n; i += stp) {
+      var X = P[i * 3], Y = P[i * 3 + 1] + rise, Z = P[i * 3 + 2], yy = -(M[3] * X + M[4] * Y + M[5] * Z) * 9 / (9 - (M[6] * X + M[7] * Y + M[8] * Z));
+      if (yy < y0) y0 = yy; if (yy > y1) y1 = yy;
+    }
+    st.unit += (Math.min(st.unit, RH * 0.95 / (y1 - y0)) - st.unit) * w;
+    st.cyy += (Math.max(0, RH * 0.025 - st.cyy - y0 * st.unit) + Math.min(0, RH * 0.975 - st.cyy - y1 * st.unit)) * w;
+  }
+  // осмотр: приближение и сдвиг кадра (panX/panY — в долях ширины и высоты)
+  st.unit *= o.zoom || 1; st.cxx += (o.panX || 0) * RW; st.cyy += (o.panY || 0) * RH;
+  var sc = { M: M, T: [M[1] * rise, M[4] * rise, M[7] * rise], sway: o.still ? 0 : Math.sin(t * 0.8) * 0.012 * fr.swk * smooth(0.93, 1, asm), gr: gr, fall: [] };
   for (i = 0; gr > 0.93 && i < fr.fall; i++) {
     var s1 = frac(i * 0.618 + 0.13), s2 = frac(i * 0.371 + 0.5);
-    drawMesh(st, ms.fall, rot(t * 0.9 * (i % 2 ? 1 : -1) + i * 2, t * 0.7 + i), [(s1 - 0.5) * fr.fw + Math.sin(t * 0.7 + i * 2.1) * 0.15, fr.fy - frac(s2 + t * 0.03 * (0.7 + s1)) * fr.fh, (s2 - 0.5) * 2.4], 0, 1);
+    sc.fall.push([rot(t * 0.9 * (i % 2 ? 1 : -1) + i * 2, t * 0.7 + i), [(s1 - 0.5) * fr.fw + Math.sin(t * 0.7 + i * 2.1) * 0.15, fr.fy - frac(s2 + t * 0.03 * (0.7 + s1)) * fr.fh, (s2 - 0.5) * 2.4]]);
   }
+  return sc;
+}
+function mesh(kind, lod) { return MESH[kind + lod] || (MESH[kind + lod] = buildMorph(kind, lod)); }
+// ---------- запасной способ: рисует процессор ----------
+function renderSoft(canvas, kind, t, o) {
+  var cols = o.cols || 220, rows = o.rows || 312, cell = o.cell || 4;
+  var st = canvas.__fa; if (!st || st.cols !== cols || st.rows !== rows || st.cell !== cell) st = setup(canvas, cols, rows, cell);
+  var ms = mesh(kind, o.lod ? 1 : 0), RW = st.RW, RH = st.RH, i, j, sn = scene(st, ms, kind, t, o, view(canvas));
+  st.zb.fill(1e9); st.bx0 = st.by0 = 1e9; st.bx1 = st.by1 = -1e9;
+  drawMesh(st, ms.plant, sn.M, sn.T, sn.sway, sn.gr);
+  st.G = null; canvas.__box = [st.bx0 / RW, st.by0 / RH, st.bx1 / RW, st.by1 / RH];
+  for (i = 0; i < sn.fall.length; i++) drawMesh(st, ms.fall, sn.fall[i][0], sn.fall[i][1], 0, 1);
   var zb = st.zb, col = st.col, d = st.im.data, q = 10, ss = st.ss;
   var ci0 = Math.max(0, Math.floor(st.bx0 / ss) - 1), ci1 = Math.min(cols - 1, Math.ceil(st.bx1 / ss) + 1), cj0 = Math.max(0, Math.floor(st.by0 / ss) - 1), cj1 = Math.min(rows - 1, Math.ceil(st.by1 / ss) + 1);
   d.fill(0);
@@ -469,7 +473,11 @@ function render(canvas, kind, t, o) {
     for (a = 0; a < ss; a++) for (c = 0; c < ss; c++) {
       var x = i * ss + c, y = j * ss + a, k = y * RW + x, z = zb[k]; if (z > 1e8) continue;
       var sh = 1;
-      if (x > 5 && y > 6) { if (zb[k - 3 - 4 * RW] < z - 0.07) sh *= 0.8; if (zb[k - 5 - 6 * RW] < z - 0.1) sh *= 0.86; }
+      // тень от соседних деталей: плавно растёт с перепадом глубины, поэтому без пунктира на рельефе
+      if (x > 5 && y > 6) {
+        var g1 = (z - zb[k - 3 - 4 * RW] - 0.06) * 9, g2 = (z - zb[k - 5 - 6 * RW] - 0.09) * 7;
+        if (g1 > 0) sh *= 1 - 0.22 * (g1 < 1 ? g1 : 1); if (g2 > 0) sh *= 1 - 0.16 * (g2 < 1 ? g2 : 1);
+      }
       if (x < RW - 1 && y < RH - 1 && zb[k + 1 + RW] < z - 0.12) sh *= 0.9;
       cnt++; r += col[k * 3] * sh; g += col[k * 3 + 1] * sh; b += col[k * 3 + 2] * sh;
     }
@@ -492,7 +500,162 @@ function render(canvas, kind, t, o) {
   oc.globalCompositeOperation = 'source-atop'; oc.fillStyle = st.pat; oc.fillRect(0, 0, canvas.width, canvas.height);
   oc.globalCompositeOperation = 'source-over';
 }
-var FA = { render: render, attach: attach, view: view };
+// ---------- основной способ: рисует видеокарта (WebGL2) ----------
+// Три шага: 1) модель в кадр cols·ss × rows·ss с глубиной; 2) одна бусина = среднее по ss×ss точкам, тени, насыщенность, ступени цвета;
+// 3) заливка мелких дыр и вывод бусин с фаской на экран.
+var VS1 = `#version 300 es
+precision highp float;
+layout(location=0) in vec3 aP; layout(location=1) in vec3 aP0; layout(location=2) in vec3 aN; layout(location=3) in vec3 aN0;
+layout(location=4) in vec4 aC; layout(location=5) in vec2 aW; layout(location=6) in float aG;
+uniform mat3 uM; uniform vec3 uT; uniform vec4 uF; uniform vec4 uS; uniform float uSwb; uniform int uNG; uniform vec4 uG[144];
+out vec3 vN; out vec4 vC;
+void main() {
+  float e = uS.y >= aW.y ? 1.0 : smoothstep(aW.x, aW.y, uS.y);
+  vec3 p = mix(aP0, aP, e), n = mix(aN0, aN, e);
+  if (uNG > 0) {
+    int k = int(aG + 0.5) * 3; vec4 a = uG[k], b = uG[k + 1], c = uG[k + 2];
+    if (dot(a.xyz, a.xyz) < 0.1) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); vN = vec3(0.0); vC = vec4(0.0); return; }
+    p = vec3(dot(a, vec4(p, 1.0)), dot(b, vec4(p, 1.0)), dot(c, vec4(p, 1.0))); n = vec3(dot(a.xyz, n), dot(b.xyz, n), dot(c.xyz, n));
+  }
+  p.x += uS.x * max(0.0, p.y + uSwb);
+  vec3 v = p * uM + uT; vN = n * uM; vC = vec4(aC.rgb, aC.a * 2.0);
+  float w = 9.0 - v.z, k9 = 9.0 / w * uS.z;
+  vec2 q = vec2(uF.x + v.x * k9, uF.y - v.y * k9) / uF.zw * 2.0 - 1.0;
+  gl_Position = vec4(q * w, (31.0 * w - 60.0) / 29.0, w);
+}`;
+var FS1 = `#version 300 es
+precision highp float;
+in vec3 vN; in vec4 vC; out vec4 o;
+void main() {
+  vec3 n = normalize(vN); if (n.z < 0.0) n = -n;
+  float df = max(0.0, dot(n, vec3(-0.43, 0.67, 0.6))), hh = max(0.0, dot(n, vec3(-0.24, 0.37, 0.9)));
+  float sh = (0.64 + 0.5 * df + 0.16 * (1.0 - n.z) * (1.0 - n.z)) * vC.a; vec3 c = vC.rgb;
+  if (sh < 1.0) c *= pow(vec3(max(sh, 0.02)), 1.8 - 0.8 * c / max(max(c.r, c.g), max(c.b, 0.004))); else c *= sh;
+  o = vec4((c + pow(hh, 30.0) * 0.133) / 1.5, 1.0);
+}`;
+var VS2 = `#version 300 es
+void main() { gl_Position = vec4(float((gl_VertexID & 1) << 2) - 1.0, float((gl_VertexID & 2) << 1) - 1.0, 0.0, 1.0); }`;
+var FS2 = `#version 300 es
+precision highp float;
+uniform sampler2D uC; uniform highp sampler2D uD; uniform int uSS; out vec4 o;
+float dist(ivec2 p) { return 60.0 / (31.0 - (texelFetch(uD, clamp(p, ivec2(0), textureSize(uD, 0) - 1), 0).r * 2.0 - 1.0) * 29.0); }
+float hash(uvec2 p) { uint h = p.x * 374761393u + p.y * 668265263u; h = (h ^ (h >> 13)) * 1274126177u; return float((h ^ (h >> 16)) & 65535u) / 65535.0; }
+void main() {
+  ivec2 c = ivec2(gl_FragCoord.xy); float cnt = 0.0, K = float(uSS) * 0.5; vec3 s = vec3(0.0);
+  ivec2 o1 = ivec2(round(vec2(3.0, 4.0) * K)), o2 = ivec2(round(vec2(5.0, 6.0) * K)), o3 = ivec2(round(vec2(K)));
+  for (int a = 0; a < uSS; a++) for (int b = 0; b < uSS; b++) {
+    ivec2 p = c * uSS + ivec2(b, a); float z = dist(p); if (z > 28.0) continue;
+    float sh = (1.0 - 0.22 * clamp((z - dist(p - o1) - 0.06) * 9.0, 0.0, 1.0)) * (1.0 - 0.16 * clamp((z - dist(p - o2) - 0.09) * 7.0, 0.0, 1.0));
+    if (dist(p + o3) < z - 0.12) sh *= 0.9;
+    cnt += 1.0; s += texelFetch(uC, p, 0).rgb * sh;
+  }
+  if (cnt * 2.0 < float(uSS * uSS)) { o = vec4(0.0); return; }
+  s *= 1.5 * (1.0 + (hash(uvec2(c)) * 2.0 - 1.0) * 0.045) / cnt;
+  float lu = (s.r + s.g + s.b) / 3.0; s = lu + (s - lu) * 1.34;
+  o = vec4(clamp(round(s * 1.06 * 25.5) / 25.5, 0.0, 1.0), 1.0);
+}`;
+var FS3 = `#version 300 es
+precision highp float;
+uniform sampler2D uA; out vec4 o;
+void main() {
+  ivec2 c = ivec2(gl_FragCoord.xy), m = textureSize(uA, 0) - 1; o = texelFetch(uA, c, 0); if (o.a > 0.5) return;
+  vec4 s = vec4(0.0);
+  for (int a = -1; a < 2; a++) for (int b = -1; b < 2; b++) s += texelFetch(uA, clamp(c + ivec2(b, a), ivec2(0), m), 0);
+  o = s.a > 4.5 ? vec4(s.rgb / s.a * 0.88, 1.0) : vec4(0.0);
+}`;
+var FS4 = `#version 300 es
+precision highp float;
+uniform sampler2D uA; uniform ivec2 uR; out vec4 o;
+void main() {
+  ivec2 p = ivec2(int(gl_FragCoord.x), uR.y * uR.x - 1 - int(gl_FragCoord.y)), l = p % uR.x; int e = uR.x - 1;
+  vec4 c = texelFetch(uA, p / uR.x, 0); if (c.a < 0.5) { o = vec4(0.0); return; }
+  float k = uR.x < 5 ? 0.26 : 0.34;
+  if (l.x == e || l.y == e) c.rgb *= 1.0 - k;
+  else if (l.x == e - 1 || l.y == e - 1) c.rgb *= 0.92;
+  else if ((l.x == 1 || l.y == 1) && e > 2) c.rgb = mix(c.rgb, vec3(1.0), 0.2);
+  o = vec4(c.rgb, 1.0);
+}`;
+function glInit(canvas) {
+  var gl = null; try { gl = canvas.getContext('webgl2', { alpha: true, antialias: false, depth: false, premultipliedAlpha: true, failIfMajorPerformanceCaveat: true }); } catch (e) { }
+  if (!gl) return null;
+  var G = { gl: gl, mesh: {}, RW: 0, RH: 0 };
+  var prog = function (vs, fs, names) {
+    var p = gl.createProgram();
+    [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]].forEach(function (q) { var h = gl.createShader(q[0]); gl.shaderSource(h, q[1]); gl.compileShader(h); if (!gl.getShaderParameter(h, gl.COMPILE_STATUS) && !gl.isContextLost()) throw new Error(gl.getShaderInfoLog(h)); gl.attachShader(p, h); });
+    gl.linkProgram(p); if (!gl.getProgramParameter(p, gl.LINK_STATUS) && !gl.isContextLost()) throw new Error(gl.getProgramInfoLog(p));
+    var r = { p: p }; names.forEach(function (n) { r[n] = gl.getUniformLocation(p, n); }); return r;
+  };
+  G.p1 = prog(VS1, FS1, ['uM', 'uT', 'uF', 'uS', 'uSwb', 'uNG', 'uG']); G.p2 = prog(VS2, FS2, ['uC', 'uD', 'uSS']); G.p3 = prog(VS2, FS3, ['uA']); G.p4 = prog(VS2, FS4, ['uA', 'uR']);
+  G.empty = gl.createVertexArray();
+  // видеокарта может сбросить память (сон, смена вкладки на телефоне) — тогда собираем всё заново
+  if (!canvas.__lost) { canvas.__lost = true; canvas.addEventListener('webglcontextlost', function (e) { e.preventDefault(); canvas.__gl = 'lost'; }); canvas.addEventListener('webglcontextrestored', function () { canvas.__gl = undefined; }); }
+  return G;
+}
+function glMesh(G, me) {
+  var gl = G.gl, v = gl.createVertexArray(), n = me.n, i, c = new Uint8Array(n * 4);
+  for (i = 0; i < n; i++) { c[i * 4] = Math.min(255, me.c[i * 3]); c[i * 4 + 1] = Math.min(255, me.c[i * 3 + 1]); c[i * 4 + 2] = Math.min(255, me.c[i * 3 + 2]); c[i * 4 + 3] = Math.min(255, me.ao[i] * 127.5); }
+  var w = new Float32Array(n * 2); for (i = 0; i < n; i++) { w[i * 2] = me.ta[i]; w[i * 2 + 1] = me.tb[i]; }
+  var nb = function (a) { var r = new Int8Array(n * 4); for (var i = 0; i < n; i++) { r[i * 4] = a[i * 3] * 127; r[i * 4 + 1] = a[i * 3 + 1] * 127; r[i * 4 + 2] = a[i * 3 + 2] * 127; } return r; };
+  gl.bindVertexArray(v);
+  [[me.p, 3, gl.FLOAT, false, 0], [me.p0 || me.p, 3, gl.FLOAT, false, 0], [nb(me.nr), 3, gl.BYTE, true, 4], [nb(me.n0 || me.nr), 3, gl.BYTE, true, 4], [c, 4, gl.UNSIGNED_BYTE, true, 0], [w, 2, gl.FLOAT, false, 0], [me.gi, 1, gl.UNSIGNED_BYTE, false, 0]].forEach(function (q, i) {
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, q[0], gl.STATIC_DRAW); gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, q[1], q[2], q[3], q[4], 0);
+  });
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, me.idx, gl.STATIC_DRAW); gl.bindVertexArray(null);
+  return { v: v, n: me.idx.length };
+}
+function glSize(G, canvas, cols, rows, cell) {
+  var gl = G.gl, ss = 3; canvas.width = cols * cell; canvas.height = rows * cell; G.cols = cols; G.rows = rows; G.cell = cell; G.ss = ss; G.RW = cols * ss; G.RH = rows * ss;
+  (G.old || []).forEach(function (x) { gl.deleteTexture(x.t); gl.deleteTexture(x.d); gl.deleteFramebuffer(x.f); });
+  var tex = function (w, h, a, b, c) { var t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); gl.texImage2D(gl.TEXTURE_2D, 0, a, w, h, 0, b, c, null); [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER].forEach(function (k) { gl.texParameteri(gl.TEXTURE_2D, k, gl.NEAREST); }); [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T].forEach(function (k) { gl.texParameteri(gl.TEXTURE_2D, k, gl.CLAMP_TO_EDGE); }); return t; };
+  var target = function (w, h, dep) {
+    var x = { t: tex(w, h, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE), d: dep ? tex(w, h, gl.DEPTH_COMPONENT24, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT) : null, f: gl.createFramebuffer() };
+    gl.bindFramebuffer(gl.FRAMEBUFFER, x.f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, x.t, 0); if (dep) gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, x.d, 0); return x;
+  };
+  G.big = target(G.RW, G.RH, true); G.a = target(cols, rows); G.b = target(cols, rows); G.old = [G.big, G.a, G.b];
+}
+// рамка модели на экране по редкой выборке точек (доли 0..1)
+function boxOf(G, me, sn) {
+  var P = me.p, M = sn.M, T = sn.T, st = Math.max(1, Math.floor(me.n / 700)), x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
+  for (var i = 0; i < me.n; i += st) {
+    var x = P[i * 3], y = P[i * 3 + 1], z = P[i * 3 + 2], k = 9 / (9 - (M[6] * x + M[7] * y + M[8] * z + T[2])) * G.unit, sx = G.cxx + (M[0] * x + M[1] * y + M[2] * z + T[0]) * k, sy = G.cyy - (M[3] * x + M[4] * y + M[5] * z + T[1]) * k;
+    if (sx < x0) x0 = sx; if (sx > x1) x1 = sx; if (sy < y0) y0 = sy; if (sy > y1) y1 = sy;
+  }
+  return [x0 / G.RW, y0 / G.RH, x1 / G.RW, y1 / G.RH];
+}
+function renderGL(G, canvas, kind, t, o) {
+  var gl = G.gl, cols = o.cols || 220, rows = o.rows || 312, cell = o.cell || 4, lod = o.lod ? 1 : 2, ms = mesh(kind, lod), key = kind + lod, i, k;
+  if (G.cols !== cols || G.rows !== rows || G.cell !== cell) glSize(G, canvas, cols, rows, cell);
+  var gm = G.mesh[key] || (G.mesh[key] = { plant: glMesh(G, ms.plant), fall: glMesh(G, ms.fall) }), sn = scene(G, ms, kind, t, o, view(canvas)), p = G.p1, GA = G.G;
+  canvas.__box = boxOf(G, ms.plant, sn);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, G.big.f); gl.viewport(0, 0, G.RW, G.RH); gl.disable(gl.BLEND); gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LESS); gl.depthMask(true); gl.clearColor(0, 0, 0, 0); gl.clearDepth(1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  gl.useProgram(p.p); gl.uniform4f(p.uF, G.cxx, G.cyy, G.RW, G.RH); gl.uniform1f(p.uSwb, G.swb); gl.uniform1i(p.uNG, GA ? 1 : 0);
+  if (GA) {
+    var U = G.U || (G.U = new Float32Array(144 * 4)); U.fill(0);
+    for (i = 0; i < GA.length / 13; i++) {
+      k = i * 13; if (GA[k] === 2) continue; var q = i * 12, on = GA[k] === 1;
+      if (on) { U[q] = GA[k + 1]; U[q + 1] = GA[k + 2]; U[q + 2] = GA[k + 3]; U[q + 3] = GA[k + 10]; U[q + 4] = GA[k + 4]; U[q + 5] = GA[k + 5]; U[q + 6] = GA[k + 6]; U[q + 7] = GA[k + 11]; U[q + 8] = GA[k + 7]; U[q + 9] = GA[k + 8]; U[q + 10] = GA[k + 9]; U[q + 11] = GA[k + 12]; }
+      else U[q] = U[q + 5] = U[q + 10] = 1;
+    }
+    gl.uniform4fv(p.uG, U);
+  }
+  // rot() хранит матрицу по строкам, в шейдере умножаем вектор слева — получается то же самое
+  var draw = function (m, M, T, sway, gr) { gl.uniformMatrix3fv(p.uM, false, M); gl.uniform3fv(p.uT, T); gl.uniform4f(p.uS, sway, gr, G.unit, 0); gl.bindVertexArray(m.v); gl.drawElements(gl.TRIANGLES, m.n, gl.UNSIGNED_INT, 0); };
+  draw(gm.plant, sn.M, sn.T, sn.sway, sn.gr); gl.uniform1i(p.uNG, 0); G.G = null;
+  for (i = 0; i < sn.fall.length; i++) draw(gm.fall, sn.fall[i][0], sn.fall[i][1], 0, 1);
+  gl.disable(gl.DEPTH_TEST); gl.bindVertexArray(G.empty);
+  var pass = function (pr, to, w, h, a, b) { gl.bindFramebuffer(gl.FRAMEBUFFER, to); gl.viewport(0, 0, w, h); gl.useProgram(pr.p); gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, b || null); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, a); };
+  pass(G.p2, G.a.f, cols, rows, G.big.t, G.big.d); gl.uniform1i(G.p2.uC, 0); gl.uniform1i(G.p2.uD, 1); gl.uniform1i(G.p2.uSS, G.ss); gl.drawArrays(gl.TRIANGLES, 0, 3);
+  pass(G.p3, G.b.f, cols, rows, G.a.t); gl.uniform1i(G.p3.uA, 0); gl.drawArrays(gl.TRIANGLES, 0, 3);
+  pass(G.p3, G.a.f, cols, rows, G.b.t); gl.uniform1i(G.p3.uA, 0); gl.drawArrays(gl.TRIANGLES, 0, 3);
+  pass(G.p4, null, canvas.width, canvas.height, G.a.t); gl.uniform1i(G.p4.uA, 0); gl.uniform2i(G.p4.uR, cell, rows); gl.drawArrays(gl.TRIANGLES, 0, 3);
+}
+function render(canvas, kind, t, o) {
+  o = o || {}; if (canvas.__gl === undefined) canvas.__gl = canvas.__fa || o.soft ? null : glInit(canvas);
+  if (canvas.__gl === 'lost') return; if (canvas.__gl) renderGL(canvas.__gl, canvas, kind, t, o); else renderSoft(canvas, kind, t, o);
+}
+// рисует ли видеокарта (от этого зависит, какую подробность может просить страница); проверка на отдельном маленьком холсте
+function gpu() { if (gpu.v == null) { try { var c = document.createElement('canvas'), g = c.getContext('webgl2', { failIfMajorPerformanceCaveat: true }); gpu.v = !!g; if (g && g.getExtension('WEBGL_lose_context')) g.getExtension('WEBGL_lose_context').loseContext(); } catch (e) { gpu.v = false; } } return gpu.v; }
+var FA = { render: render, attach: attach, view: view, gpu: gpu, box: function (canvas) { return canvas.__box; } };
 return FA;
 
 })();
