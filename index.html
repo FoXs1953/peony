@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Букет пионов</title>
-<meta name="claude:search" content="Страница с объёмным букетом пионов из мелкой мозаики на ровном тёмном фоне, без текста. При прокрутке вверх россыпь цветных бусин слетается и собирается в букет: сначала стебли и лента, потом листья и цветы, в конце пионы раскрываются и падают лепестки. Букет можно повернуть пальцем или мышью. Похоже на код-арт и алмазную вышивку.">
+<meta name="claude:search" content="Страница с объёмным букетом пионов в фарфоровой вазе из мелкой мозаики на ровном тёмном фоне, без текста. При прокрутке вверх пионы по одному прилетают сверху и складываются в букет, потом букет опускается в бело-синюю вазу, в конце пионы раскрываются и падают лепестки. Букет можно повернуть пальцем или мышью. Похоже на код-арт и алмазную вышивку.">
 <style>
 :root {
   /* На экране только букет: ровный тёмный фон, холст по центру, длинная прокрутка управляет сборкой. */
@@ -18,7 +18,7 @@ body { overflow-x: hidden; }
 </style>
 </head>
 <body>
-<canvas id="stage" role="img" aria-label="Объёмный букет пионов из мозаики, который собирается при прокрутке"></canvas>
+<canvas id="stage" role="img" aria-label="Объёмный букет пионов в вазе из мозаики, который собирается при прокрутке"></canvas>
 <div id="track"></div>
 
 <script src="flower.js"></script>
@@ -37,8 +37,8 @@ body { overflow-x: hidden; }
   window.addEventListener('pointerup', function () { drag = null; });
   window.addEventListener('pointercancel', function () { drag = null; });
 
-  // ---- сетка мозаики на весь экран; q — качество, само снижается на слабых устройствах ----
-  var q = window.innerWidth < 600 ? 180 : 220, grid = null, slow = 0;
+  // ---- сетка мозаики на весь экран; на слабых устройствах сначала облегчается модель (lod), потом снижается качество q ----
+  var q = window.innerWidth < 600 ? 180 : 220, grid = null, slow = 0, lod = 0;
   function fit() {
     var asp = Math.max(0.4, Math.min(window.innerWidth / window.innerHeight, 1.8));
     if (grid && grid.q === q && Math.abs(grid.asp - asp) / asp < 0.04) return;
@@ -55,17 +55,17 @@ body { overflow-x: hidden; }
     cur = still ? s : cur + (s - cur) * 0.14;
     if (!drag && !still) yawOff *= 0.985;
     var t0 = performance.now();
-    // 80% прокрутки букет собирается из бусин, в последней трети раскрываются цветы
-    var asm = 0.05 + 0.95 * Math.min(1, cur / 0.8), settle = Math.max(0, (asm - 0.85) / 0.15);
+    // 86% прокрутки: цветы по одному прилетают сверху в букет, потом букет встаёт в вазу; в конце пионы раскрываются
+    var asm = Math.min(1, cur / 0.86), settle = Math.max(0, (asm - 0.93) / 0.07);
     FlowerArt.render(cv, 'bouquet', t, {
-      cols: grid.cols, rows: grid.rows, cell: grid.cell, still: still,
-      asm: asm, grow: 0.7 + 0.3 * Math.max(0, Math.min(1, (cur - 0.7) / 0.3)),
+      cols: grid.cols, rows: grid.rows, cell: grid.cell, still: still, lod: lod,
+      asm: asm, grow: 0.72 + 0.28 * Math.max(0, Math.min(1, (cur - 0.84) / 0.16)),
       yaw: 0.3 - (1 - cur) * 1.5 + yawOff + (still ? 0 : Math.sin(t * 0.25) * 0.16 * settle),
-      pitch: 0.3 + 0.16 * cur
+      pitch: 0.3 + 0.1 * cur
     });
     var dt = performance.now() - t0;
-    slow = dt > 30 ? slow + 1 : Math.max(0, slow - 1);
-    if (slow > 40 && q > 130) { q -= 30; slow = 0; grid = null; fit(); }
+    slow = dt > 36 ? slow + 1 : Math.max(0, slow - 1);
+    if (slow > 40) { slow = 0; if (!lod) lod = 1; else if (q > 130) { q -= 30; grid = null; fit(); } }
   }
   requestAnimationFrame(frame);
 })();

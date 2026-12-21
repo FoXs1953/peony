@@ -1,6 +1,6 @@
 // Движок цветка: 3D-модель, свой растеризатор и вид «алмазная мозаика». Без библиотек.
-// Использование: FlowerArt.render(canvas, 'bouquet' | 'peony', секунды, { asm: 0..1, grow: 0..1, yaw, pitch, cols, rows, cell, still })
-// asm — насколько картинка собрана из бусин (0 — россыпь, 1 — готово), grow — насколько раскрыты цветы.
+// Использование: FlowerArt.render(canvas, 'bouquet' | 'peony', секунды, { asm: 0..1, grow: 0..1, yaw, pitch, cols, rows, cell, still, lod })
+// asm — сборка букета (0 — один цветок, дальше остальные прилетают сверху, с 0.72 букет встаёт в вазу, 1 — готово), grow — насколько раскрыты цветы, lod: 1 — облегчённая модель.
 window.FlowerArt = (function () {
 // Тело функции: 3D-модели цветов (лепестки = изогнутые поверхности), свой растеризатор и мозаика. Возвращает FA.
 var TAU = Math.PI * 2, DEG = Math.PI / 180;
@@ -10,12 +10,12 @@ function smooth(a, b, x) { x = Math.max(0, Math.min(1, (x - a) / (b - a))); retu
 function lerp3(a, b, t) { return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]; }
 
 // ---------- сетка ----------
-function newMesh() { return { p: [], n: [], c: [], ao: [], idx: [], ta: [], tb: [], win: [0, 0.001] }; }
+function newMesh() { return { p: [], n: [], c: [], ao: [], idx: [], ta: [], tb: [], win: [0, 0.001], gi: [], grp: 0, groups: [] }; }
 function addGrid(m, nu, nv, pos, col) {
   var base = m.p.length / 3, i, j, P = [], q, c;
   for (i = 0; i <= nu; i++) for (j = 0; j <= nv; j++) {
     q = pos(i / nu, -1 + 2 * j / nv); P.push(q); m.p.push(q[0], q[1], q[2]);
-    c = col(i / nu, -1 + 2 * j / nv); m.c.push(c[0], c[1], c[2]); m.ao.push(c[3] == null ? 1 : c[3]); m.ta.push(m.win[0]); m.tb.push(m.win[1]);
+    c = col(i / nu, -1 + 2 * j / nv); m.c.push(c[0], c[1], c[2]); m.ao.push(c[3] == null ? 1 : c[3]); m.ta.push(m.win[0]); m.tb.push(m.win[1]); m.gi.push(m.grp);
   }
   var W = nv + 1, at = function (i, j) { return P[Math.max(0, Math.min(nu, i)) * W + Math.max(0, Math.min(nv, j))]; };
   for (i = 0; i <= nu; i++) for (j = 0; j <= nv; j++) {
@@ -29,7 +29,7 @@ function addGrid(m, nu, nv, pos, col) {
     var k = base + i * W + j; m.idx.push(k, k + W, k + W + 1, k, k + W + 1, k + 1);
   }
 }
-function bake(m) { return { n: m.p.length / 3, p: new Float32Array(m.p), nr: new Float32Array(m.n), c: new Float32Array(m.c), ao: new Float32Array(m.ao), ta: new Float32Array(m.ta), tb: new Float32Array(m.tb), idx: new Uint32Array(m.idx) }; }
+function bake(m) { return { n: m.p.length / 3, p: new Float32Array(m.p), nr: new Float32Array(m.n), c: new Float32Array(m.c), ao: new Float32Array(m.ao), ta: new Float32Array(m.ta), tb: new Float32Array(m.tb), idx: new Uint32Array(m.idx), gi: new Uint8Array(m.gi), groups: m.groups.length ? m.groups : null }; }
 
 // ---------- лепесток как поверхность ----------
 function arc(th, k, s) {
@@ -137,7 +137,7 @@ function peonyHead(m, g, rnd, pose, X, o) {
   return drops;
 }
 
-function build(kind, pose) {
+function build(kind, pose, lod) {
   var m = newMesh(), rnd = mulberry(kind === 'peony' ? 11 : kind === 'rose' ? 5 : kind === 'bouquet' ? 7 : 3), i, k, g = GR[kind] || GR.peony;
   var tau = kind === 'peony' ? 0.42 : kind === 'rose' ? 0.24 : 0.6, ct = Math.cos(tau), sn = Math.sin(tau);
   var head = function (p) { return [p[0], p[1] * ct - p[2] * sn, p[1] * sn + p[2] * ct]; };
@@ -164,57 +164,101 @@ function build(kind, pose) {
     });
     for (i = 0; i < 5; i++) addPetal(m, leafO(g, i * TAU / 5 + 0.3, 0.3, 0.2, 55, -75, shift(bp)));
   } else if (kind === 'bouquet') {
-    // Букет: семь пионов куполом, три бутона, воротник из листьев; стебли сходятся в перевязке с лентой.
-    var PALS = [PINK, { c0: [232, 104, 142], c1: [255, 178, 202], c2: [255, 216, 226], rim: [255, 240, 244] },
+    // Букет в вазе: двенадцать пионов куполом в два яруса, бутоны, листья, веточки гипсофилы; стебли уходят в фарфоровую вазу.
+    // Каждый цветок со стеблем, лист и веточка — своя группа: при сборке они прилетают сверху по очереди.
+    var hi = !lod, PALS = [PINK, { c0: [232, 104, 142], c1: [255, 178, 202], c2: [255, 216, 226], rim: [255, 240, 244] },
       { c0: [112, 10, 66], c1: [204, 44, 122], c2: [238, 112, 170], rim: [255, 184, 216] }, { c0: [222, 54, 74], c1: [255, 122, 120], c2: [255, 180, 168], rim: [255, 224, 212] }];
-    var K = [0, -2.35, 0], O = [0, -1.0, 0], bdrops = [];
+    var O = [0, -1.0, 0], K = [0, -2.4, 0], VB = -4.5, VT = -1.85, RD = 2.0, bdrops = [], gno = 0;
+    // новая группа: всё, что добавлено после вызова, прилетает сверху как одно целое вокруг точки pv; f — очередь прилёта 0..1 (меньше нуля — уже на месте)
+    var grp = function (t, pv, f) {
+      var h = frac(gno * 0.618 + 0.3), h2 = frac(gno * 0.377 + 0.11); gno++;
+      m.groups.push({ t: t, pv: pv, f: f, sx: (h - 0.5) * 5, sp: (h2 - 0.5) * 5, tl: (h > 0.5 ? 1 : -1) * (0.45 + 0.5 * h2) }); m.grp = m.groups.length - 1;
+    };
+    m.groups.push({ t: 'fix' });
     // ставит деталь в точку H, осью вдоль dr, с масштабом s
     var place = function (H, dr, s) {
       var xl = Math.sqrt(dr[0] * dr[0] + dr[1] * dr[1]), xa = xl < 1e-3 ? [1, 0, 0] : [dr[1] / xl, -dr[0] / xl, 0];
       var za = [xa[1] * dr[2] - xa[2] * dr[1], xa[2] * dr[0] - xa[0] * dr[2], xa[0] * dr[1] - xa[1] * dr[0]];
       return function (p) { return [H[0] + s * (p[0] * xa[0] + p[1] * dr[0] + p[2] * za[0]), H[1] + s * (p[0] * xa[1] + p[1] * dr[1] + p[2] * za[1]), H[2] + s * (p[0] * xa[2] + p[1] * dr[2] + p[2] * za[2])]; };
     };
-    // стебель от среза внизу через перевязку K к точке H
-    var stemTo = function (az, sb, H, rad, n) {
-      var A = [-0.75 * sb * Math.cos(az) + (rnd() - 0.5) * 0.12, -3.75 - rnd() * 0.35, -0.75 * sb * Math.sin(az) + (rnd() - 0.5) * 0.12];
-      var Ki = [K[0] + 0.09 * Math.cos(az + 2.2), K[1], K[2] + 0.09 * Math.sin(az + 2.2)];
+    var dirOf = function (az, deg) { var sb = Math.sin(deg * DEG); return [sb * Math.cos(az), Math.cos(deg * DEG), sb * Math.sin(az)]; };
+    var onDome = function (dr, r) { return [O[0] + r * dr[0], O[1] + r * dr[1], O[2] + r * dr[2]]; };
+    // стебель из глубины вазы через горлышко K к точке H
+    var stemTo = function (dr, H, rad, n) {
+      var A = [-0.3 * dr[0], -3.9 - rnd() * 0.3, -0.3 * dr[2]], Ki = [K[0] + 0.14 * dr[0], K[1], K[2] + 0.14 * dr[2]];
       addTube(m, quad(A, [2 * Ki[0] - 0.5 * (A[0] + H[0]), 2 * Ki[1] - 0.5 * (A[1] + H[1]), 2 * Ki[2] - 0.5 * (A[2] + H[2])], H), rad, stemCol, n, 5);
     };
-    // цветок: [азимут, наклон от вертикали°, размер, палитра]
-    var fls = [[0.6, 7, 0.68, 0], [0.26, 43, 0.63, 1], [1.31, 41, 0.6, 2], [2.36, 44, 0.64, 0], [3.4, 42, 0.61, 3], [4.45, 43, 0.63, 1], [5.5, 41, 0.61, 2]];
+    // цветок: [азимут, наклон от вертикали°, размер, палитра] — верхний, средний ярус из пяти, нижний из шести
+    var fls = [[0.5, 6, 0.84, 0]];
+    for (i = 0; i < 5; i++) fls.push([0.3 + i * 1.2566 + (rnd() - 0.5) * 0.12, 41 + rnd() * 4, 0.74 + rnd() * 0.05, [1, 2, 0, 3, 1][i]]);
+    for (i = 0; i < 6; i++) fls.push([0.82 + i * 1.0472 + (rnd() - 0.5) * 0.12, 64 + rnd() * 6, 0.66 + rnd() * 0.05, [0, 3, 2, 1, 0, 2][i]]);
+    var hopt = hi ? { den: 0.82, nu: 9, nv: 6, stamens: 30, stR: 1.6, dew: 0.06 } : { den: 0.7, nu: 7, nv: 5, stamens: 18, stR: 1.8, dew: 0.05 };
     for (k = 0; k < fls.length; k++) {
-      var F = fls[k], sb = Math.sin(F[1] * DEG), dr = [sb * Math.cos(F[0]), Math.cos(F[1] * DEG), sb * Math.sin(F[0])], H = [O[0] + 1.8 * dr[0], O[1] + 1.8 * dr[1], O[2] + 1.8 * dr[2]];
-      m.win = [0, 0.001]; stemTo(F[0], sb, H, 0.042, 16);
-      bdrops = bdrops.concat(peonyHead(m, g, rnd, pose, place(H, dr, F[2]), { P: PALS[F[3]], s: F[2], den: 0.76, nu: 8, nv: 6, stamens: 34, stR: 1.7, dew: 0.05 }));
+      var F = fls[k], dr = dirOf(F[0], F[1]), H = onDome(dr, RD);
+      grp('fly', H, k ? 0.04 + k / 11 * 0.58 : -1); m.win = [0, 0.001]; stemTo(dr, H, 0.045, 14);
+      bdrops = bdrops.concat(peonyHead(m, g, rnd, pose, place(H, dr, F[2]), { P: PALS[F[3]], s: F[2], den: hopt.den, nu: hopt.nu, nv: hopt.nv, stamens: hopt.stamens, stR: hopt.stR, dew: hopt.dew }));
     }
     m.win = [0, 0.001];
-    for (k = 0; k < 3; k++) {
-      var az = 0.79 + k * 2.094, db = [Math.sin(58 * DEG) * Math.cos(az), Math.cos(58 * DEG), Math.sin(58 * DEG) * Math.sin(az)], Hb = [O[0] + 2.0 * db[0], O[1] + 2.0 * db[1], O[2] + 2.0 * db[2]], Xb = place(Hb, db, 0.85), Pb = PALS[k === 1 ? 2 : 0];
-      stemTo(az, 0.85, Hb, 0.03, 14);
+    for (k = 0; k < 4; k++) {
+      var db = dirOf(0.93 + k * 1.2566 + (k === 3 ? 0.6 : 0), 55 + k * 3), Hb = onDome(db, 2.4), Xb = place(Hb, db, 0.95), Pb = PALS[[0, 2, 3, 1][k]];
+      grp('fly', Hb, 0.64 + k * 0.04); stemTo(db, Hb, 0.032, 12);
       for (i = 0; i < 7; i++) addPetal(m, {
         phi: i * 2.4, L: 0.36 + (i % 2) * 0.04, W: 0.42, th0: 42 * DEG, curl: -112 * DEG, cup: 0.2, wrap: 1, r0: 0.03, y0: 0, shape: 'round',
         c0: Pb.c0, c1: Pb.c1, c2: Pb.c2, midAt: 0.5, rimC: Pb.rim, rimAmt: 0.4, ao0: 0.7, X: Xb, nu: 8, nv: 6
       });
       for (i = 0; i < 5; i++) { var sq = leafO(g, i * TAU / 5 + 0.3, 0.3, 0.2, 55, -75, Xb); sq.nu = 8; sq.nv = 5; addPetal(m, sq); }
     }
-    for (k = 0; k < 8; k++) {
-      var la = k * 0.785 + 0.14 + (rnd() - 0.5) * 0.2, Xl = shift([0.26 * Math.cos(la), -0.9, 0.26 * Math.sin(la)]), LL = 1.75 + rnd() * 0.3, lt = 60 + rnd() * 10;
-      [[-0.6, 0.8, 1, 6], [0.6, 0.8, 1, 6], [0, 1, 1.05, 0]].forEach(function (q) { var lo = leafO(g, la + q[0], LL * q[1], 0.6 * q[2], lt + q[3], 30, Xl); lo.nu = 14; lo.nv = 8; addPetal(m, lo); });
-      if (k % 2) bdrops.push(petalPos(leafO(g, la, LL, 0.63, lt, 30, Xl), 0.5 + rnd() * 0.3, (rnd() - 0.5) * 0.8));
+    // листья: юбка над краем вазы и заполнители между ярусами
+    for (k = 0; k < 9; k++) {
+      var la = k * 0.698 + 0.14 + (rnd() - 0.5) * 0.2, Xl = shift([0.3 * Math.cos(la), -1.62, 0.3 * Math.sin(la)]), LL = 1.5 + rnd() * 0.3, lt = 60 + rnd() * 9;
+      grp('fly', [0.3 * Math.cos(la), -1.62, 0.3 * Math.sin(la)], 0.74 + k / 8 * 0.26);
+      [[-0.6, 0.8, 1, 6], [0.6, 0.8, 1, 6], [0, 1, 1.05, 0]].forEach(function (q) { var lo = leafO(g, la + q[0], LL * q[1], 0.62 * q[2], lt + q[3], 34, Xl); lo.nu = hi ? 14 : 10; lo.nv = hi ? 8 : 6; addPetal(m, lo); });
+      if (k % 2) bdrops.push(petalPos(leafO(g, la, LL, 0.65, lt, 34, Xl), 0.5 + rnd() * 0.3, (rnd() - 0.5) * 0.8));
     }
-    // листья-заполнители между цветами, смотрят вверх
-    for (k = 0; k < 6; k++) { var fa = 0.78 + k * 1.047, fo = leafO(g, fa, 1.45 + rnd() * 0.2, 0.52, 30 + rnd() * 6, 26, shift([0.2 * Math.cos(fa), -0.95, 0.2 * Math.sin(fa)])); fo.nu = 14; fo.nv = 8; addPetal(m, fo); }
-    var RB = [[214, 150, 170], [244, 200, 214], [255, 232, 238]];
-    addGrid(m, 26, 5, function (u, v) { var an = TAU * u, gg = Math.PI * v, rr = 0.2 + 0.03 * Math.cos(gg); return [K[0] + rr * Math.cos(an), K[1] + 0.11 * Math.sin(gg), K[2] + rr * Math.sin(an)]; },
-      function (u, v) { var c = lerp3(RB[0], RB[2], 0.5 + 0.5 * Math.sin(v * Math.PI)); c[3] = 1; return c; });
-    var Bk = [K[0], K[1], K[2] + 0.22], Xr = shift(Bk);
-    [[0.25, 0.5, 0.34, 72, -70, 'round'], [Math.PI - 0.25, 0.5, 0.34, 72, -70, 'round'], [0.9, 0.95, 0.2, 148, 16, 'point'], [Math.PI - 0.9, 0.85, 0.2, 152, 14, 'point']].forEach(function (q) {
-      addPetal(m, { phi: q[0], L: q[1], W: q[2], th0: q[3] * DEG, curl: q[4] * DEG, cup: 0.5, wrap: 0, r0: 0.03, y0: 0, shape: q[5], c0: RB[0], c1: RB[1], c2: RB[2], midAt: 0.5, ao0: 0.85, veinAmt: 0, X: Xr, nu: 10, nv: 5 });
+    for (k = 0; k < 9; k++) { var fa = 0.5 + k * 0.698; grp('fly', [0.22 * Math.cos(fa), -1.45, 0.22 * Math.sin(fa)], 0.2 + k / 8 * 0.4); var fo = leafO(g, fa, 1.5 + rnd() * 0.3, 0.55, 34 + (k % 3) * 9 + rnd() * 5, 26, shift([0.22 * Math.cos(fa), -1.45, 0.22 * Math.sin(fa)])); fo.nu = hi ? 14 : 10; fo.nv = hi ? 8 : 6; addPetal(m, fo); }
+    // гипсофила: тонкие веточки с белыми шариками между пионами
+    for (k = 0; k < (hi ? 10 : 6); k++) {
+      var gd = dirOf(rnd() * TAU, 22 + rnd() * 58), gt = onDome(gd, 2.62);
+      grp('fly', gt, 0.5 + k / 9 * 0.32); addTube(m, line(onDome(gd, 0.4), gt), 0.016, stemCol, 3, 3);
+      for (i = 0; i < 6; i++) addSphere(m, [gt[0] + (rnd() - 0.5) * 0.5, gt[1] + (rnd() - 0.5) * 0.4, gt[2] + (rnd() - 0.5) * 0.5], 0.05 + rnd() * 0.025, flat([252, 250, 242], 1.1));
+    }
+    // ваза: тело вращения по профилю [высота 0..1, радиус]; белый фарфор с кобальтовой росписью и тонкой золотой каймой
+    var prof = [[0, 0.64], [0.035, 0.64], [0.075, 0.5], [0.22, 0.84], [0.44, 1.13], [0.62, 1.0], [0.8, 0.56], [0.9, 0.52], [1, 0.76]];
+    var vr = function (u) {
+      var q = 0; while (q < prof.length - 2 && u > prof[q + 1][0]) q++;
+      var p0 = prof[Math.max(0, q - 1)], p1 = prof[q], p2 = prof[q + 1], p3 = prof[Math.min(prof.length - 1, q + 2)], h = p2[0] - p1[0], t = (u - p1[0]) / h, t2 = t * t, t3 = t2 * t;
+      var m1 = (p2[1] - p0[1]) / (p2[0] - p0[0]) * h, m2 = (p3[1] - p1[1]) / (p3[0] - p1[0]) * h;
+      return (2 * t3 - 3 * t2 + 1) * p1[1] + (t3 - 2 * t2 + t) * m1 + (-2 * t3 + 3 * t2) * p2[1] + (t3 - t2) * m2;
+    };
+    var IV = [248, 245, 238], BL = [30, 62, 168], GD = [226, 180, 86], VH = VT - VB;
+    grp('vase', [0, 0, 0], 0);
+    addGrid(m, hi ? 64 : 44, hi ? 128 : 88, function (u, v) {
+      var an = Math.PI * v, r = vr(u); return [r * Math.cos(an), VB + u * VH, r * Math.sin(an)];
+    }, function (u, v) {
+      var an = Math.PI * v + Math.PI, kb = 0, gold = 0;
+      // кайма: золото по краю горла и ножки, синие пояски на горле и плечах
+      if (u > 0.975 || u < 0.03) gold = 1;
+      else if (u > 0.9 || Math.abs(u - 0.8) < 0.014 || Math.abs(u - 0.085) < 0.014) kb = 1;
+      // ряд капель на плечах
+      var sx = (frac(an / TAU * 18) - 0.5) * 0.3, sy = (u - 0.715) * VH;
+      if (sx * sx / 0.0036 + sy * sy / 0.012 < 1) kb = 1;
+      // зубцы у ножки
+      var tri = 1 - Math.abs(2 * frac(an / TAU * 14) - 1);
+      if (u > 0.1 && u < 0.11 + 0.11 * tri) kb = 0.9;
+      // четыре розетки на самом широком месте: шесть лепестков мазком (темнее к краю), по листу с боков и три точки между ними
+      var dx = (frac(an / TAU * 4 + 0.5) - 0.5) * 1.78, dy = (u - 0.43) * VH, rr = Math.sqrt(dx * dx + dy * dy), th = Math.atan2(dy, dx);
+      var tp = (frac(th / TAU * 6 + 0.5) - 0.5) * TAU / 6, ex = (rr * Math.cos(tp) - 0.26) / 0.17, ey = rr * Math.sin(tp) / 0.115, ed = ex * ex + ey * ey;
+      if (rr < 0.085) kb = 0.95; else if (rr < 0.12) kb = 0; else if (ed < 1) kb = 0.5 + 0.5 * ed;
+      var lx = Math.abs(dx) - 0.6, ly = dy + 0.16, lu = lx * 0.82 + ly * 0.57, lv = -lx * 0.57 + ly * 0.82;
+      if (lu * lu / 0.05 + lv * lv / 0.0064 < 1) kb = Math.abs(lv) < 0.016 ? 0.25 : 0.9;
+      var qx = Math.abs(dx) - 0.89, qy = Math.abs(dy) < 0.13 ? dy : Math.abs(dy) - 0.26;
+      if (qx * qx + qy * qy < 0.0042) kb = 1;
+      var c = gold ? [GD[0], GD[1], GD[2]] : lerp3(IV, BL, kb); c[3] = 0.84 + 0.2 * u; return c;
     });
-    addSphere(m, Bk, 0.085, flat(RB[1], 1));
-    m.win = [0.9, 1];
-    for (i = 0; i < bdrops.length; i++) addSphere(m, bdrops[i], (0.03 + rnd() * 0.012) * (pose ? 1 : 0.02), flat([238, 246, 255], 1.35));
-    m.win = [0, 0.001];
+    addGrid(m, 1, 20, function (u, v) { var an = Math.PI * v, r = 0.58 * u; return [r * Math.cos(an), VT - 0.14, r * Math.sin(an)]; }, flat([22, 40, 30], 0.7));
+    grp('dew', [0, 0, 0], 0); m.win = [0.9, 1];
+    for (i = 0; i < bdrops.length; i++) addSphere(m, bdrops[i], (0.034 + rnd() * 0.014) * (pose ? 1 : 0.02), flat([238, 246, 255], 1.35));
+    m.win = [0, 0.001]; m.grp = 0;
   } else if (kind === 'rose') {
     var Q = { c0: [52, 6, 16], c1: [158, 16, 46], c2: [214, 40, 70], rim: [255, 146, 160] }, N = 30;
     for (i = 0; i < N; i++) {
@@ -274,23 +318,26 @@ function build(kind, pose) {
   addPetal(fm, { phi: 0, L: 0.2, W: 0.17, th0: 80 * DEG, curl: -50 * DEG, cup: 0.4, wrap: 0, r0: -0.08, y0: 0, shape: 'round', c0: pal[0], c1: pal[1], c2: pal[2], midAt: 0.5, ao0: 0.85, nu: 4, nv: 4 });
   return { plant: bake(m), fall: bake(fm) };
 }
-function buildMorph(kind) { var a = build(kind, 1), b = build(kind, 0); a.plant.p0 = b.plant.p; a.plant.n0 = b.plant.nr; return a; }
+function buildMorph(kind, lod) { var a = build(kind, 1, lod), b = build(kind, 0, lod); a.plant.p0 = b.plant.p; a.plant.n0 = b.plant.nr; return a; }
 
 // ---------- рендер ----------
 var MESH = {};
 // Кадр: uw/uh — размер единицы модели в долях ширины/высоты, cy — где по высоте ноль модели, lift — подъём модели;
-// fall — сколько лепестков падает, fy/fh/fw — откуда, как далеко и как широко.
-var FRAME0 = { uw: 0.3, uh: 0.205, cy: 0.36, lift: 0, fall: 9, fy: 1.3, fh: 5.4, fw: 3.4 };
-var FRAME = { bouquet: { uw: 0.18, uh: 0.155, cy: 0.5, lift: 1.3, fall: 12, fy: 3.5, fh: 7.2, fw: 4.8 } };
+// fall — сколько лепестков падает, fy/fh/fw — откуда, как далеко и как широко; swb/swk — с какой высоты и как сильно качается.
+var FRAME0 = { uw: 0.3, uh: 0.205, cy: 0.36, lift: 0, fall: 9, fy: 1.3, fh: 5.4, fw: 3.4, swb: 6, swk: 1 };
+var FRAME = { bouquet: { uw: 0.16, uh: 0.146, cy: 0.5, lift: 1.22, fall: 12, fy: 3.4, fh: 7.2, fw: 5.4, swb: 1.7, swk: 3 } };
 var LX = -0.43, LY = 0.67, LZ = 0.6;
+// затемнение цвета: SHL[тень 0..127][доля канала от самого яркого 0..32] = тень^(1.8 − 0.8·доля): тёмные каналы гаснут быстрее, цвет в тени насыщеннее
+var SHL = new Float32Array(128 * 33);
+(function () { for (var a = 0; a < 128; a++) for (var b = 0; b < 33; b++) SHL[a * 33 + b] = Math.pow(Math.max(a / 127, 0.02), 1.8 - 0.8 * b / 32); })();
 function rot(yaw, pitch) {
   var cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
   return [cy, 0, sy, sy * sp, cp, -cy * sp, -sy * cp, sp, cy * cp];
 }
 function drawMesh(st, me, M, T, sway, gr) {
-  var n = me.n, P = me.p, Nn = me.nr, C = me.c, AO = me.ao, P0 = me.p0, N0 = me.n0, TA = me.ta, TB = me.tb, i, RW = st.RW, RH = st.RH, zb = st.zb, col = st.col, D = 9, unit = st.unit;
+  var n = me.n, P = me.p, Nn = me.nr, C = me.c, AO = me.ao, P0 = me.p0, N0 = me.n0, TA = me.ta, TB = me.tb, GA = me.groups ? st.G : null, GI = me.gi, i, RW = st.RW, RH = st.RH, zb = st.zb, col = st.col, D = 9, unit = st.unit;
   if (!st.sx || st.sx.length < n) { st.sx = new Float32Array(n); st.sy = new Float32Array(n); st.sz = new Float32Array(n); st.sc3 = new Float32Array(n * 3); }
-  var sx = st.sx, sy = st.sy, sz = st.sz, sc = st.sc3;
+  var sx = st.sx, sy = st.sy, sz = st.sz, sc = st.sc3, bx0 = 1e9, bx1 = -1e9, by0 = 1e9, by1 = -1e9, px0, py0;
   for (i = 0; i < n; i++) {
     var x = P[i * 3], y = P[i * 3 + 1], z = P[i * 3 + 2], a = Nn[i * 3], b = Nn[i * 3 + 1], c = Nn[i * 3 + 2];
     if (P0 && gr < TB[i]) {
@@ -299,19 +346,29 @@ function drawMesh(st, me, M, T, sway, gr) {
       a = N0[i * 3] * f + a * e; b = N0[i * 3 + 1] * f + b * e; c = N0[i * 3 + 2] * f + c * e;
       var ln = Math.sqrt(a * a + b * b + c * c) || 1; a /= ln; b /= ln; c /= ln;
     }
-    if (sway) x += sway * (y + 6);
+    if (GA) {
+      var gk = GI[i] * 13, gf = GA[gk];
+      if (gf === 2) { sx[i] = sy[i] = -1e6; sz[i] = 1e9; continue; } // ещё не вылетела
+      if (gf === 1) {
+        var qx = GA[gk + 1] * x + GA[gk + 2] * y + GA[gk + 3] * z + GA[gk + 10], qy = GA[gk + 4] * x + GA[gk + 5] * y + GA[gk + 6] * z + GA[gk + 11]; z = GA[gk + 7] * x + GA[gk + 8] * y + GA[gk + 9] * z + GA[gk + 12]; x = qx; y = qy;
+        qx = GA[gk + 1] * a + GA[gk + 2] * b + GA[gk + 3] * c; qy = GA[gk + 4] * a + GA[gk + 5] * b + GA[gk + 6] * c; c = GA[gk + 7] * a + GA[gk + 8] * b + GA[gk + 9] * c; a = qx; b = qy;
+      }
+    }
+    if (sway) { var sw = y + st.swb; if (sw > 0) x += sway * sw; }
     var vx = M[0] * x + M[1] * y + M[2] * z + T[0], vy = M[3] * x + M[4] * y + M[5] * z + T[1], vz = M[6] * x + M[7] * y + M[8] * z + T[2];
     var nx = M[0] * a + M[1] * b + M[2] * c, ny = M[3] * a + M[4] * b + M[5] * c, nz = M[6] * a + M[7] * b + M[8] * c;
     if (nz < 0) { nx = -nx; ny = -ny; nz = -nz; }
     var df = nx * LX + ny * LY + nz * LZ; if (df < 0) df = 0;
-    var hh = nx * -0.24 + ny * 0.37 + nz * 0.9; var spc = hh > 0 ? Math.pow(hh, 30) * 34 : 0;
+    var hh = nx * -0.24 + ny * 0.37 + nz * 0.9, spc = 0; if (hh > 0.8) { var h2 = hh * hh, h4 = h2 * h2, h8 = h4 * h4; spc = h8 * h8 * h8 * h4 * h2 * 34; }
     var sh = (0.64 + 0.5 * df + 0.16 * (1 - nz) * (1 - nz)) * AO[i], s = D / (D - vz);
-    sx[i] = RW * 0.5 + vx * s * unit; sy[i] = st.cyy - vy * s * unit; sz[i] = D - vz;
+    px0 = RW * 0.5 + vx * s * unit; py0 = st.cyy - vy * s * unit; sx[i] = px0; sy[i] = py0; sz[i] = D - vz;
+    if (px0 < bx0) bx0 = px0; if (px0 > bx1) bx1 = px0; if (py0 < by0) by0 = py0; if (py0 > by1) by1 = py0;
     var cr = C[i * 3], cg = C[i * 3 + 1], cb = C[i * 3 + 2];
-    if (sh < 1) { var mx = Math.max(cr, cg, cb, 1), ls = Math.log(Math.max(sh, 0.02)); cr *= Math.exp(ls * (1.8 - 0.8 * cr / mx)); cg *= Math.exp(ls * (1.8 - 0.8 * cg / mx)); cb *= Math.exp(ls * (1.8 - 0.8 * cb / mx)); }
+    if (sh < 1) { var mx = 32 / Math.max(cr, cg, cb, 1), si = (sh * 127 + 0.5 | 0) * 33; cr *= SHL[si + (cr * mx + 0.5 | 0)]; cg *= SHL[si + (cg * mx + 0.5 | 0)]; cb *= SHL[si + (cb * mx + 0.5 | 0)]; }
     else { cr *= sh; cg *= sh; cb *= sh; }
     sc[i * 3] = cr + spc; sc[i * 3 + 1] = cg + spc; sc[i * 3 + 2] = cb + spc;
   }
+  if (bx0 < st.bx0) st.bx0 = bx0; if (bx1 > st.bx1) st.bx1 = bx1; if (by0 < st.by0) st.by0 = by0; if (by1 > st.by1) st.by1 = by1;
   var I = me.idx, t, nt = I.length;
   for (t = 0; t < nt; t += 3) {
     var i0 = I[t], i1 = I[t + 1], i2 = I[t + 2], x0 = sx[i0], y0 = sy[i0], x1 = sx[i1], y1 = sy[i1], x2 = sx[i2], y2 = sy[i2];
@@ -319,24 +376,31 @@ function drawMesh(st, me, M, T, sway, gr) {
     var mnx = Math.max(0, Math.floor(Math.min(x0, x1, x2))), mxx = Math.min(RW - 1, Math.ceil(Math.max(x0, x1, x2)));
     var mny = Math.max(0, Math.floor(Math.min(y0, y1, y2))), mxy = Math.min(RH - 1, Math.ceil(Math.max(y0, y1, y2)));
     if (mnx > mxx || mny > mxy) continue;
-    var inv = 1 / area, z0 = sz[i0], z1 = sz[i1], z2 = sz[i2], px, py;
-    for (py = mny; py <= mxy; py++) for (px = mnx; px <= mxx; px++) {
-      var X = px + 0.5, Y = py + 0.5;
-      var w0 = ((x1 - X) * (y2 - Y) - (x2 - X) * (y1 - Y)) * inv; if (w0 < 0) continue;
-      var w1 = ((x2 - X) * (y0 - Y) - (x0 - X) * (y2 - Y)) * inv; if (w1 < 0) continue;
-      var w2 = 1 - w0 - w1; if (w2 < 0) continue;
-      var zz = w0 * z0 + w1 * z1 + w2 * z2, kk = py * RW + px; if (zz >= zb[kk]) continue;
-      zb[kk] = zz; col[kk * 3] = w0 * sc[i0 * 3] + w1 * sc[i1 * 3] + w2 * sc[i2 * 3];
-      col[kk * 3 + 1] = w0 * sc[i0 * 3 + 1] + w1 * sc[i1 * 3 + 1] + w2 * sc[i2 * 3 + 1]; col[kk * 3 + 2] = w0 * sc[i0 * 3 + 2] + w1 * sc[i1 * 3 + 2] + w2 * sc[i2 * 3 + 2];
+    // барицентрические веса линейны по экрану: в каждой строке сразу находим отрезок внутри треугольника и идём только по нему
+    var inv = 1 / area, a0 = (y1 - y2) * inv, b0 = (x2 - x1) * inv, c0 = (x1 * y2 - x2 * y1) * inv, a1 = (y2 - y0) * inv, b1 = (x0 - x2) * inv, c1 = (x2 * y0 - x0 * y2) * inv, a2 = -a0 - a1;
+    var e0 = a0 ? -1 / a0 : 0, e1 = a1 ? -1 / a1 : 0, e2 = a2 ? -1 / a2 : 0;
+    var z2 = sz[i2], dz0 = sz[i0] - z2, dz1 = sz[i1] - z2, dzx = a0 * dz0 + a1 * dz1, j0 = i0 * 3, j1 = i1 * 3, j2 = i2 * 3, px, py;
+    for (py = mny; py <= mxy; py++) {
+      var q0 = b0 * (py + 0.5) + c0, q1 = b1 * (py + 0.5) + c1, q2 = 1 - q0 - q1, xs = mnx, xe = mxx, xv;
+      if (a0 > 0) { xv = q0 * e0 - 0.5; if (xv > xs) xs = xv; } else if (a0 < 0) { xv = q0 * e0 - 0.5; if (xv < xe) xe = xv; } else if (q0 < 0) continue;
+      if (a1 > 0) { xv = q1 * e1 - 0.5; if (xv > xs) xs = xv; } else if (a1 < 0) { xv = q1 * e1 - 0.5; if (xv < xe) xe = xv; } else if (q1 < 0) continue;
+      if (a2 > 0) { xv = q2 * e2 - 0.5; if (xv > xs) xs = xv; } else if (a2 < 0) { xv = q2 * e2 - 0.5; if (xv < xe) xe = xv; } else if (q2 < 0) continue;
+      var pa = Math.ceil(xs - 1e-4), pb = Math.floor(xe + 1e-4); if (pa > pb) continue;
+      var kk = py * RW + pa, zz = (a0 * (pa + 0.5) + q0) * dz0 + (a1 * (pa + 0.5) + q1) * dz1 + z2;
+      for (px = pa; px <= pb; px++, kk++, zz += dzx) {
+        if (zz >= zb[kk]) continue;
+        var w0 = a0 * (px + 0.5) + q0, w1 = a1 * (px + 0.5) + q1, w2 = 1 - w0 - w1, k3 = kk * 3; zb[kk] = zz;
+        col[k3] = w0 * sc[j0] + w1 * sc[j1] + w2 * sc[j2]; col[k3 + 1] = w0 * sc[j0 + 1] + w1 * sc[j1 + 1] + w2 * sc[j2 + 1]; col[k3 + 2] = w0 * sc[j0 + 2] + w1 * sc[j1 + 2] + w2 * sc[j2 + 2];
+      }
     }
   }
 }
 function setup(canvas, cols, rows, cell) {
   var ss = 2, mk = function (w, h) { var c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
-  var st = { cols: cols, rows: rows, cell: cell, ss: ss, RW: cols * ss, RH: rows * ss, S: mk(cols, rows), noise: new Float32Array(cols * rows), noise2: new Float32Array(cols * rows) };
+  var st = { cols: cols, rows: rows, cell: cell, ss: ss, RW: cols * ss, RH: rows * ss, S: mk(cols, rows), noise: new Float32Array(cols * rows) };
   st.zb = new Float32Array(st.RW * st.RH); st.col = new Float32Array(st.RW * st.RH * 3); st.unit = Math.min(st.RW * 0.3, st.RH * 0.205); st.cyy = st.RH * 0.36;
-  var r = mulberry(99), i; for (i = 0; i < st.noise.length; i++) { st.noise[i] = r() * 2 - 1; st.noise2[i] = r() * 2 - 1; }
-  st.sc = st.S.getContext('2d'); st.im = st.sc.createImageData(cols, rows); st.im2 = st.sc.createImageData(cols, rows);
+  var r = mulberry(99), i; for (i = 0; i < st.noise.length; i++) st.noise[i] = r() * 2 - 1;
+  st.sc = st.S.getContext('2d'); st.im = st.sc.createImageData(cols, rows);
   canvas.width = cols * cell; canvas.height = rows * cell; st.oc = canvas.getContext('2d');
   var tile = mk(cell, cell), tc = tile.getContext('2d');
   tc.fillStyle = 'rgba(0,0,0,' + (cell < 5 ? 0.26 : 0.42) + ')'; tc.fillRect(cell - 1, 0, 1, cell); tc.fillRect(0, cell - 1, cell, 1);
@@ -358,19 +422,49 @@ function attach(canvas) {
 function render(canvas, kind, t, o) {
   o = o || {}; var cols = o.cols || 220, rows = o.rows || 312, cell = o.cell || 4;
   var st = canvas.__fa; if (!st || st.cols !== cols || st.rows !== rows || st.cell !== cell) st = setup(canvas, cols, rows, cell);
-  var ms = MESH[kind] || (MESH[kind] = buildMorph(kind)), vw = view(canvas), RW = st.RW, RH = st.RH, i, j;
+  var lod = o.lod ? 1 : 0, ms = MESH[kind + lod] || (MESH[kind + lod] = buildMorph(kind, lod)), vw = view(canvas), RW = st.RW, RH = st.RH, i, j;
   var dt = vw.last == null ? 0 : Math.max(0, Math.min(0.1, t - vw.last)); vw.last = t;
   if (!o.still && !vw.drag) { if (vw.hold > 0) vw.hold -= dt; else vw.yaw += dt * 0.34; }
-  st.zb.fill(1e9);
-  var fr = FRAME[kind] || FRAME0, asm = o.asm == null ? 1 : o.asm; st.unit = Math.min(RW * fr.uw, RH * fr.uh); st.cyy = RH * fr.cy;
+  st.zb.fill(1e9); st.bx0 = st.by0 = 1e9; st.bx1 = st.by1 = -1e9;
+  var fr = FRAME[kind] || FRAME0, asm = o.asm == null ? 1 : o.asm; st.unit = Math.min(RW * fr.uw, RH * fr.uh); st.cyy = RH * fr.cy; st.swb = fr.swb;
   var gr = o.grow == null ? 1 : o.grow, rise = fr.lift - (1 - smooth(0, 0.24, gr)) * 6.5, M = rot(o.yaw == null ? vw.yaw : o.yaw, o.pitch == null ? vw.pitch : o.pitch);
-  drawMesh(st, ms.plant, M, [M[1] * rise, M[4] * rise, M[7] * rise], o.still ? 0 : Math.sin(t * 0.8) * 0.012 * smooth(0.8, 1, asm), gr);
+  // Сборка букета: детали по очереди прилетают сверху и встают на места над вазой, потом букет опускается в вазу, а ваза поднимается снизу.
+  var GRP = ms.plant.groups; st.G = null;
+  if (GRP && asm < 0.9995) {
+    var ng = GRP.length, GA = st.GA && st.GA.length === ng * 13 ? st.GA : (st.GA = new Float32Array(ng * 13)), low = 1 - smooth(0.72, 0.93, asm);
+    st.unit *= 1 - 0.12 * low;
+    var flyH = st.cyy / st.unit * 1.25 + 2.5, vdrop = ((RH - st.cyy) / st.unit * 1.25 + 0.5) * low, hov = 0.45 * low + (o.still ? 0 : Math.sin(t * 1.1) * 0.05 * low);
+    for (i = 0; i < ng; i++) {
+      var G = GRP[i], gk = i * 13, pv = G.pv, ge = 1, r0 = 1, r1 = 0, r2 = 0, r3 = 0, r4 = 1, r5 = 0, r6 = 0, r8 = 1, ox = 0, oy = 0, oz = 0;
+      if (G.t === 'fix') { GA[gk] = 0; continue; }
+      if (G.t === 'dew') { GA[gk] = asm < 0.93 ? 2 : 0; continue; }
+      if (G.t === 'vase') { ox = -vdrop * M[3]; oy = -vdrop * M[4]; oz = -vdrop * M[5]; }
+      else {
+        if (G.f >= 0) ge = (asm - G.f * 0.56) / 0.16;
+        if (ge <= 0) { GA[gk] = 2; continue; }
+        oy = hov;
+        if (ge < 1) {
+          var gm = ge - 1, gq = -(1.9 * gm * gm * gm + 0.9 * gm * gm), ca = Math.cos(G.sp * gq), sa = Math.sin(G.sp * gq), cb = Math.cos(G.tl * gq), sb = Math.sin(G.tl * gq);
+          r0 = cb * ca; r1 = -sb; r2 = cb * sa; r3 = sb * ca; r4 = cb; r5 = sb * sa; r6 = -sa; r8 = ca;
+          ox = (M[3] * flyH + M[0] * G.sx) * gq + pv[0] - (r0 * pv[0] + r1 * pv[1] + r2 * pv[2]);
+          oy += (M[4] * flyH + M[1] * G.sx) * gq + pv[1] - (r3 * pv[0] + r4 * pv[1] + r5 * pv[2]);
+          oz = (M[5] * flyH + M[2] * G.sx) * gq + pv[2] - (r6 * pv[0] + r8 * pv[2]);
+        }
+      }
+      GA[gk] = 1; GA[gk + 1] = r0; GA[gk + 2] = r1; GA[gk + 3] = r2; GA[gk + 4] = r3; GA[gk + 5] = r4; GA[gk + 6] = r5; GA[gk + 7] = r6; GA[gk + 8] = 0; GA[gk + 9] = r8; GA[gk + 10] = ox; GA[gk + 11] = oy; GA[gk + 12] = oz;
+    }
+    st.G = GA;
+  }
+  drawMesh(st, ms.plant, M, [M[1] * rise, M[4] * rise, M[7] * rise], o.still ? 0 : Math.sin(t * 0.8) * 0.012 * fr.swk * smooth(0.93, 1, asm), gr);
+  st.G = null;
   for (i = 0; gr > 0.93 && i < fr.fall; i++) {
     var s1 = frac(i * 0.618 + 0.13), s2 = frac(i * 0.371 + 0.5);
     drawMesh(st, ms.fall, rot(t * 0.9 * (i % 2 ? 1 : -1) + i * 2, t * 0.7 + i), [(s1 - 0.5) * fr.fw + Math.sin(t * 0.7 + i * 2.1) * 0.15, fr.fy - frac(s2 + t * 0.03 * (0.7 + s1)) * fr.fh, (s2 - 0.5) * 2.4], 0, 1);
   }
   var zb = st.zb, col = st.col, d = st.im.data, q = 10, ss = st.ss;
-  for (j = 0; j < rows; j++) for (i = 0; i < cols; i++) {
+  var ci0 = Math.max(0, Math.floor(st.bx0 / ss) - 1), ci1 = Math.min(cols - 1, Math.ceil(st.bx1 / ss) + 1), cj0 = Math.max(0, Math.floor(st.by0 / ss) - 1), cj1 = Math.min(rows - 1, Math.ceil(st.by1 / ss) + 1);
+  d.fill(0);
+  for (j = cj0; j <= cj1; j++) for (i = ci0; i <= ci1; i++) {
     var cnt = 0, r = 0, g = 0, b = 0, a, c;
     for (a = 0; a < ss; a++) for (c = 0; c < ss; c++) {
       var x = i * ss + c, y = j * ss + a, k = y * RW + x, z = zb[k]; if (z > 1e8) continue;
@@ -386,32 +480,13 @@ function render(canvas, kind, t, o) {
     d[o4] = Math.max(0, Math.min(255, Math.round(r * 1.06 / q) * q)); d[o4 + 1] = Math.max(0, Math.min(255, Math.round(g * 1.06 / q) * q)); d[o4 + 2] = Math.max(0, Math.min(255, Math.round(b * 1.06 / q) * q)); d[o4 + 3] = 255;
   }
   var pass, e, C4 = cols * 4, nb = [-4, 4, -C4, C4, -C4 - 4, -C4 + 4, C4 - 4, C4 + 4];
-  for (pass = 0; pass < 3; pass++) for (j = 1; j < rows - 1; j++) for (i = 1; i < cols - 1; i++) {
+  for (pass = 0; pass < 3; pass++) for (j = Math.max(1, cj0); j <= Math.min(rows - 2, cj1); j++) for (i = Math.max(1, ci0); i <= Math.min(cols - 2, ci1); i++) {
     var h4 = (j * cols + i) * 4; if (d[h4 + 3]) continue;
     var hc = 0, hr = 0, hg = 0, hb = 0;
     for (e = 0; e < 8; e++) if (d[h4 + nb[e] + 3] === 255) { hc++; hr += d[h4 + nb[e]]; hg += d[h4 + nb[e] + 1]; hb += d[h4 + nb[e] + 2]; }
     if (hc >= 5) { d[h4] = hr / hc * 0.88; d[h4 + 1] = hg / hc * 0.88; d[h4 + 2] = hb / hc * 0.88; d[h4 + 3] = 255; }
   }
-  var im = st.im;
-  if (asm < 0.999) {
-    // Сборка: каждая бусина летит на своё место из россыпи; нижние ряды встают первыми, верхние последними.
-    var d2 = st.im2.data, jt = -1, jb = 0; d2.fill(0);
-    for (j = 0; j < rows; j++) for (i = 0; i < cols; i++) if (d[(j * cols + i) * 4 + 3]) { if (jt < 0) jt = j; jb = j; break; }
-    var span = Math.max(1, jb - jt), wob = o.still ? 0 : 0.1;
-    for (j = 0; j < rows; j++) for (i = 0; i < cols; i++) {
-      var s4 = (j * cols + i) * 4; if (!d[s4 + 3]) continue;
-      var n1 = st.noise[j * cols + i] * 0.5 + 0.5, th = 0.6 * (jb - j) / span + 0.16 * n1, ee = smooth(th, th + 0.24, asm), kq = (1 - ee) * (1 - ee), tx = i, ty = j, al = 255;
-      if (kq > 0.0005) {
-        var an = st.noise2[j * cols + i] * Math.PI + kq * 2.4 + wob * Math.sin(t * 0.5 + n1 * 40), rr = (0.16 + 1.2 * n1 * n1) * Math.max(cols, rows * 0.7) * kq;
-        tx = Math.round(i + Math.cos(an) * rr); ty = Math.round(j + Math.sin(an) * rr * 1.3 - kq * rows * 0.12);
-        if (tx < 0 || tx >= cols || ty < 0 || ty >= rows) continue;
-        var ed = Math.min(tx, cols - 1 - tx) / (cols * 0.1); if (ed < 1) al = 255 * ed * ed; // у боковых краёв россыпь тает
-      }
-      var t4 = (ty * cols + tx) * 4; d2[t4] = d[s4]; d2[t4 + 1] = d[s4 + 1]; d2[t4 + 2] = d[s4 + 2]; d2[t4 + 3] = al;
-    }
-    im = st.im2;
-  }
-  st.sc.putImageData(im, 0, 0);
+  st.sc.putImageData(st.im, 0, 0);
   var oc = st.oc; oc.globalCompositeOperation = 'source-over'; oc.clearRect(0, 0, canvas.width, canvas.height);
   oc.imageSmoothingEnabled = false; oc.drawImage(st.S, 0, 0, canvas.width, canvas.height);
   oc.globalCompositeOperation = 'source-atop'; oc.fillStyle = st.pat; oc.fillRect(0, 0, canvas.width, canvas.height);

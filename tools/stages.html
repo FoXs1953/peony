@@ -12,11 +12,11 @@
 </style>
 </head>
 <body>
-<!-- Проверочная страница: букет на разных стадиях сборки из бусин. Открывать через локальный сервер. -->
+<!-- Проверочная страница: букет на разных стадиях сборки (цветы прилетают, букет встаёт в вазу). Открывать через локальный сервер. -->
 <div class="row" id="row"></div>
 <script src="../flower.js"></script>
 <script>
-  var stages = [0.05, 0.3, 0.5, 0.7, 0.9, 1], row = document.getElementById('row'), items = [];
+  var stages = [0, 0.25, 0.5, 0.72, 0.85, 1], row = document.getElementById('row'), items = [];
   stages.forEach(function (g) {
     var f = document.createElement('figure'), c = document.createElement('canvas'), t = document.createElement('figcaption');
     t.textContent = 'сборка ' + g; f.appendChild(c); f.appendChild(t); row.appendChild(f); items.push([c, g]);
